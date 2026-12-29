@@ -98,10 +98,7 @@ struct WorkspaceEditorView: View {
     @ToolbarContentBuilder
     private func workspaceToolbar(isLandscape: Bool) -> some ToolbarContent {
         ToolbarItem(placement: .topBarLeading) {
-            Button(action: showWorkspaces) {
-                Label("Workspaces", systemImage: "square.stack")
-            }
-            .updateDot(updater.availableBuild != nil)
+            WorkspacesButton(hasUpdate: updater.availableBuild != nil, action: showWorkspaces)
         }
 
         ToolbarItemGroup(placement: .topBarTrailing) {
@@ -123,12 +120,7 @@ struct WorkspaceEditorView: View {
 
     private func compactWorkspaceBar(isLandscape: Bool, safeAreaInsets: EdgeInsets) -> some View {
         HStack(spacing: 2) {
-            Button(action: showWorkspaces) {
-                Image(systemName: "square.stack")
-                    .frame(width: 28, height: 28)
-            }
-            .updateDot(updater.availableBuild != nil)
-            .accessibilityLabel("Workspaces")
+            WorkspacesButton(hasUpdate: updater.availableBuild != nil, action: showWorkspaces)
 
             Text(workspace.name)
                 .font(.caption2.weight(.semibold))
@@ -273,17 +265,24 @@ struct WorkspaceEditorView: View {
     }
 }
 
-private extension View {
-    /// Marks a button when a newer DualPane is ready to install.
-    func updateDot(_ isVisible: Bool) -> some View {
-        overlay(alignment: .topTrailing) {
-            if isVisible {
-                Circle()
-                    .fill(.red)
-                    .frame(width: 7, height: 7)
-                    .allowsHitTesting(false)
-            }
+/// Opens the workspace list, with a dot when a newer DualPane is ready to install.
+private struct WorkspacesButton: View {
+    let hasUpdate: Bool
+    let action: () -> Void
+
+    var body: some View {
+        Button(action: action) {
+            // The dot has to be part of the label: toolbars ignore anything drawn over a button.
+            Image(systemName: "square.stack")
+                .frame(width: 28, height: 28)
+                .overlay(alignment: .topTrailing) {
+                    if hasUpdate {
+                        Circle()
+                            .fill(.red)
+                            .frame(width: 9, height: 9)
+                    }
+                }
         }
-        .accessibilityValue(isVisible ? "Update available" : "")
+        .accessibilityLabel(hasUpdate ? "Workspaces, update available" : "Workspaces")
     }
 }

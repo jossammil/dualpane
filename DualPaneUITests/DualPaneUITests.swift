@@ -6,9 +6,9 @@ final class DualPaneUITests: XCTestCase {
         XCUIDevice.shared.orientation = .portrait
     }
 
-    private func launchIsolatedApp() -> XCUIApplication {
+    private func launchIsolatedApp(arguments: [String] = []) -> XCUIApplication {
         let app = XCUIApplication()
-        app.launchArguments = ["--ui-testing"]
+        app.launchArguments = ["--ui-testing"] + arguments
         app.launch()
         return app
     }
@@ -134,6 +134,24 @@ final class DualPaneUITests: XCTestCase {
         app.buttons["Workspaces"].tap()
         app.buttons["Settings"].firstMatch.tap()
         XCTAssertTrue(app.navigationBars["Settings"].waitForExistence(timeout: 3))
+    }
+
+    func testNewerBuildIsAnnouncedAndExplained() {
+        let app = launchIsolatedApp(arguments: ["--ui-testing-update"])
+
+        let workspaces = app.buttons["Workspaces, update available"]
+        XCTAssertTrue(workspaces.waitForExistence(timeout: 5))
+        let dotScreenshot = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
+        dotScreenshot.name = "Update dot"
+        dotScreenshot.lifetime = .keepAlways
+        add(dotScreenshot)
+
+        workspaces.tap()
+        let update = app.buttons.matching(NSPredicate(format: "label CONTAINS 'Nightly build 999 is ready'")).firstMatch
+        XCTAssertTrue(update.waitForExistence(timeout: 5))
+        update.tap()
+        XCTAssertTrue(app.staticTexts["A sample change"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.buttons["Copy Download Link"].exists)
     }
 
     func testNotesMenuOffersFilesAppleNotesAndObsidian() {
