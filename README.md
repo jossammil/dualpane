@@ -13,7 +13,7 @@ Your content stays on the device. There is no account, no server and no third-pa
 - **Edge to Edge** uses the whole screen in portrait and landscape, with small see-through controls.
 - **Web pane** with address bar, Google search, Find in Page and Desktop Site. Videos play inside the pane.
 - **PDF pane** that remembers your page. **Keep a Copy in DualPane** if the original might move.
-- **Notes pane** that saves as you type, to DualPane or straight to a Markdown file.
+- **Notes pane** that saves as you type, to DualPane or straight to a Markdown file, with a formatted preview.
 - **Panes that work together:**
   - Select text in a web page or PDF and tap **Add to Note**. DualPane adds the quote, its source and the date to the note in the other pane. **Add with Comment…** adds your own words too.
   - Touch and hold a link, then **Open in Other Pane**.
@@ -53,6 +53,8 @@ Every notes pane starts as a note stored in DualPane. The **•••** button o
 - **Show Earlier DualPane Note** goes back to what the pane held before you opened a file.
 
 DualPane checks a file right before each save. If another app changed it, you choose which version to keep, or save yours as a copy. Typing that hasn't reached the file yet is kept, even if DualPane closes.
+
+The eye button shows the note formatted: headings, lists, tasks, quotes, code and tables. `[[Links]]` open the note they name in the connected vault, and web links open in the other pane if it's empty or already showing a website.
 
 ### Connect an Obsidian vault in iCloud
 

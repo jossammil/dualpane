@@ -78,6 +78,14 @@ final class WorkspaceSession {
         openWebPage(url, in: otherPane(than: paneID))
     }
 
+    /// Opens a note's web link next to the note, unless the other pane is showing something else.
+    func openLinkFromNote(_ url: URL, in pane: PaneState) -> Bool {
+        let otherPane = otherPane(than: pane.id)
+        guard WebNavigationPolicy.isWebAddress(url), [.web, .empty].contains(otherPane.contentType) else { return false }
+        openWebPage(url, in: otherPane)
+        return true
+    }
+
     func openStoredPDF(_ fileName: String, in pane: PaneState) {
         reveal(pane)
         pane.showPDF(bookmarkData: nil, storedFileName: fileName, name: fileName)

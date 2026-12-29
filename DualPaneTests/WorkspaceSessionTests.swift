@@ -39,6 +39,17 @@ final class WorkspaceSessionTests: XCTestCase {
         XCTAssertEqual(workspace.paneA.contentType, .empty)
     }
 
+    func testNoteLinksNeverReplaceAPDFOrNote() throws {
+        let url = try XCTUnwrap(URL(string: "https://example.invalid"))
+        workspace.paneB.contentType = .pdf
+        XCTAssertFalse(session.openLinkFromNote(url, in: workspace.paneA))
+        XCTAssertEqual(workspace.paneB.contentType, .pdf)
+
+        workspace.paneB.contentType = .empty
+        XCTAssertTrue(session.openLinkFromNote(url, in: workspace.paneA))
+        XCTAssertEqual(workspace.paneB.contentType, .web)
+    }
+
     func testCaptureGoesToTheOtherNoteAndCanBeUndone() async throws {
         workspace.paneB.contentType = .notes
         workspace.paneB.noteText = "Mine"

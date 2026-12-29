@@ -92,20 +92,24 @@ struct NotesPaneView: View {
 
     @ViewBuilder
     private var content: some View {
-        TextEditor(text: $editor.text)
-            .findNavigator(isPresented: $showsFind)
-            .padding(.horizontal, 4)
-            .scrollContentBackground(.hidden)
-            .background(Color(uiColor: .systemBackground))
-            .disabled(!editor.isEditable || isOpeningFile)
-            .overlay {
-                if editor.isLoading || isOpeningFile {
-                    ProgressView("Opening note…")
-                        .padding()
-                        .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 12))
+        if pane.noteShowsPreview {
+            MarkdownPreviewView(text: editor.text, openLink: openLink)
+        } else {
+            TextEditor(text: $editor.text)
+                .findNavigator(isPresented: $showsFind)
+                .padding(.horizontal, 4)
+                .scrollContentBackground(.hidden)
+                .background(Color(uiColor: .systemBackground))
+                .disabled(!editor.isEditable || isOpeningFile)
+                .overlay {
+                    if editor.isLoading || isOpeningFile {
+                        ProgressView("Opening note…")
+                            .padding()
+                            .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 12))
+                    }
                 }
-            }
-            .accessibilityLabel("Notes editor")
+                .accessibilityLabel("Notes editor")
+        }
     }
 
     // MARK: Toolbar
@@ -120,6 +124,14 @@ struct NotesPaneView: View {
             Spacer(minLength: 4)
 
             saveStatus
+
+            Button {
+                pane.noteShowsPreview.toggle()
+            } label: {
+                Image(systemName: pane.noteShowsPreview ? "pencil" : "eye")
+                    .frame(minWidth: 32, minHeight: 32)
+            }
+            .accessibilityLabel(pane.noteShowsPreview ? "Edit note" : "Preview note")
 
             noteMenu
         }
@@ -166,6 +178,7 @@ struct NotesPaneView: View {
         Menu {
             Section {
                 Button {
+                    pane.noteShowsPreview = false
                     showsFind = true
                 } label: {
                     Label("Find in Note", systemImage: "magnifyingglass")
@@ -353,6 +366,36 @@ struct NotesPaneView: View {
         Task {
             await editor.flush()
             openURL(url)
+        }
+    }
+
+    // MARK: Links in the preview
+
+    private func openLink(_ url: URL) -> OpenURLAction.Result {
+        if let noteName = MarkdownDocument.wikilinkTarget(of: url) {
+            openLinkedNote(named: noteName)
+            return .handled
+        }
+        return session.openLinkFromNote(url, in: pane) ? .handled : .systemAction
+    }
+
+    private func openLinkedNote(named name: String) {
+        guard let vaultName = vaultStore.vaultName, vaultStore.isConnected else {
+            session.show("Connect your Obsidian vault to open links between notes.")
+            return
+        }
+        if let ownVault = pane.noteVaultName, ownVault != vaultName {
+            session.show("This note is from “\(ownVault)”. Connect that vault to open its links.")
+            return
+        }
+        open {
+            var note = VaultNote.linked(as: name, in: vaultStore.notes ?? [])
+            if note == nil { note = VaultNote.linked(as: name, in: try await vaultStore.refreshNotes()) }
+            guard let note else {
+                session.show("“\(vaultName)” has no note called “\(name)”.")
+                return
+            }
+            try await session.runtimes.openVaultNote(at: note.relativePath, in: pane)
         }
     }
 

@@ -116,6 +116,21 @@ final class PaneInteractionUITests: XCTestCase {
         XCTAssertTrue(text.contains("page 1"), text)
     }
 
+    func testNotePreviewShowsFormattedText() {
+        let editor = openNote(in: "Pane A")
+        editor.tap()
+        editor.typeText("# Heading\n\n- [ ] Task\n\nPlain **bold**")
+        app.buttons["Preview note"].tap()
+
+        let paneA = pane("Pane A")
+        XCTAssertTrue(paneA.staticTexts["Heading"].waitForExistence(timeout: 5))
+        XCTAssertTrue(paneA.staticTexts["Plain bold"].exists)
+        attachScreenshot("Markdown preview")
+
+        app.buttons["Edit note"].tap()
+        XCTAssertTrue(editor.waitForExistence(timeout: 5))
+    }
+
     // MARK: Steps
 
     private func pane(_ name: String) -> XCUIElement {
