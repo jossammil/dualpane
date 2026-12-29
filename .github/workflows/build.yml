@@ -1,0 +1,90 @@
+name: Build
+
+on:
+  push:
+    branches: [main]
+    tags: ["v*"]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: build-${{ github.ref }}
+  cancel-in-progress: ${{ github.ref_type != 'tag' }}
+
+jobs:
+  app:
+    runs-on: xcode-27
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Select Xcode
+        run: sudo xcode-select -s /Applications/Xcode_27.2.app
+
+      - name: Unit tests
+        run: |
+          xcodebuild -quiet -project DualPane.xcodeproj -scheme DualPane \
+            -destination 'platform=iOS Simulator,name=iPhone 17,OS=27.2' \
+            -derivedDataPath build/tests -only-testing:DualPaneTests test
+
+      - name: Build unsigned IPA
+        run: |
+          export BUILD="$GITHUB_RUN_NUMBER" COMMIT="$GITHUB_SHA" CHANNEL=nightly
+          if [[ "$GITHUB_REF" == refs/tags/v* ]]; then
+            export VERSION="${GITHUB_REF_NAME#v}" CHANNEL=stable
+          fi
+          scripts/package-ipa.sh dist
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: DualPane-ipa
+          path: dist/DualPane.ipa
+          if-no-files-found: error
+
+  publish:
+    needs: app
+    if: github.event_name == 'push'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 30 # recent commits become the in-app "What's new" list
+
+      - uses: actions/download-artifact@v8
+        with:
+          name: DualPane-ipa
+          path: dist
+
+      # Every push to main refreshes one rolling pre-release, so the newest build is
+      # always at .../releases/download/nightly/DualPane.ipa. The IPA goes up before
+      # build.json, so the app never hears about a build it can't download yet.
+      - name: Publish nightly
+        if: github.ref == 'refs/heads/main'
+        run: |
+          python3 scripts/make-build-info.py --ipa dist/DualPane.ipa --out dist/build.json \
+            --ipa-url "https://github.com/$GITHUB_REPOSITORY/releases/download/nightly/DualPane.ipa"
+          NOTES="The latest build from main ($GITHUB_SHA). Unsigned: install it with LiveContainer, SideStore or AltStore."
+          git tag -f nightly "$GITHUB_SHA"
+          git push -f origin refs/tags/nightly
+          gh release view nightly >/dev/null 2>&1 ||
+            gh release create nightly --prerelease --verify-tag --title "Nightly build" --notes "$NOTES"
+          gh release upload nightly dist/DualPane.ipa --clobber
+          gh release upload nightly dist/build.json --clobber
+          gh release edit nightly --prerelease --notes "$NOTES"
+
+      - name: Publish release
+        if: startsWith(github.ref, 'refs/tags/v')
+        run: |
+          IPA_URL="https://github.com/$GITHUB_REPOSITORY/releases/download/$GITHUB_REF_NAME/DualPane.ipa"
+          python3 scripts/make-build-info.py --ipa dist/DualPane.ipa --ipa-url "$IPA_URL" --out dist/build.json
+          python3 scripts/make-source.py --repo "$GITHUB_REPOSITORY" \
+            --ipa dist/DualPane.ipa --ipa-url "$IPA_URL" --out dist/apps.json
+          gh release create "$GITHUB_REF_NAME" dist/DualPane.ipa dist/build.json dist/apps.json \
+            --verify-tag --title "DualPane ${GITHUB_REF_NAME#v}" --generate-notes
