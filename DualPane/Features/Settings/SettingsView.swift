@@ -20,6 +20,7 @@ struct SettingsView: View {
             UpdateSection()
             vaultSection
             backupSection
+            filesSection
             websiteSection
             aboutSection
         }
@@ -73,6 +74,16 @@ struct SettingsView: View {
             Text("Backup")
         } footer: {
             Text("A backup holds your workspaces, notes and web addresses. Restoring adds them next to what you have. PDFs and linked files aren't included, so those panes will ask you to choose the file again.")
+        }
+    }
+
+    private var filesSection: some View {
+        Section {
+            NavigationLink("Downloads") { DownloadsView() }
+        } header: {
+            Text("Files")
+        } footer: {
+            Text("Files saved from websites, and PDFs you kept a copy of.")
         }
     }
 
