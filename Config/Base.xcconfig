@@ -1,0 +1,8 @@
+// Settings shared by every target. Release builds override these on the command line
+// (see scripts/package-ipa.sh); a build from Xcode is a "dev" build.
+DUALPANE_COMMIT = dev
+DUALPANE_CHANNEL = dev
+
+// To run on your own iPhone, create Config/Local.xcconfig (not in git) with:
+//   DEVELOPMENT_TEAM = YOURTEAMID
+#include? "Local.xcconfig"

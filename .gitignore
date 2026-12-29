@@ -1,0 +1,15 @@
+# Xcode
+build/
+dist/
+.build/
+.build-device/
+DerivedData/
+xcuserdata/
+*.xcuserstate
+
+# Local only: signing team and private notes
+Config/Local.xcconfig
+.private/
+
+# macOS
+.DS_Store
