@@ -1,6 +1,6 @@
 # DualPane: notes for working on this repo
 
-An iPhone app that shows two panes at once: PDFs, websites and notes. `README.md` describes the features for users.
+An iPhone and iPad app that shows two panes at once: PDFs, websites and notes. `README.md` describes the features for users.
 
 ## Layout
 

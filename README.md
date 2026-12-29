@@ -1,6 +1,6 @@
 # DualPane
 
-Two things on one iPhone screen: any mix of **PDFs, websites and notes**, side by side or stacked. Notes can live in DualPane or be Markdown files in your Obsidian vault.
+Two things on one iPhone or iPad screen: any mix of **PDFs, websites and notes**, side by side or stacked. Notes can live in DualPane or be Markdown files in your Obsidian vault.
 
 Your content stays on the device. There is no account, no server and no third-party code.
 
