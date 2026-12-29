@@ -15,4 +15,5 @@ def read_info(ipa_path):
         "commit": info["DualPaneCommit"],
         "channel": info["DualPaneChannel"],
         "minimum_os": info["MinimumOSVersion"],
+        "privacy": {key: text for key, text in info.items() if key.endswith("UsageDescription")},
     }

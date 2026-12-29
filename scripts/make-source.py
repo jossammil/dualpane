@@ -40,7 +40,8 @@ source = {
             "iconURL": icon,
             "tintColor": "1E88E5",
             "category": "utilities",
-            "appPermissions": {"entitlements": [], "privacy": {}},
+            # AltStore won't install an app that asks for more than its source lists.
+            "appPermissions": {"entitlements": [], "privacy": ipa["privacy"]},
             "versions": [
                 {
                     "version": ipa["version"],

@@ -60,6 +60,19 @@ final class PaneInteractionUITests: XCTestCase {
         XCTAssertEqual(movedEditor.value as? String, "Kept typing")
     }
 
+    /// On a small iPhone the keyboard leaves less height than width.
+    func testKeyboardLeavesThePanesStacked() {
+        let editor = openNote(in: "Pane B")
+        editor.tap()
+        editor.typeText("Typing")
+        XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout: 5))
+        attachScreenshot("Typing with the keyboard open")
+
+        XCTAssertEqual(pane("Pane A").frame.minX, pane("Pane B").frame.minX, accuracy: 1)
+        XCTAssertLessThan(pane("Pane A").frame.minY, pane("Pane B").frame.minY)
+        XCTAssertLessThanOrEqual(editor.frame.maxY, app.keyboards.firstMatch.frame.minY + 1, "The keyboard covers the note")
+    }
+
     func testLinkOpensInTheOtherPane() {
         openPage("/one", in: "Pane A")
         let link = pane("Pane A").links["Second link"]
