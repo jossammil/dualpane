@@ -2,7 +2,7 @@
 
 Two things on one iPhone screen: any mix of **PDFs, websites and notes**, side by side or stacked. Notes can live in DualPane or be Markdown files in your Obsidian vault.
 
-Everything stays on the device. There is no account, no server and no third-party code.
+Your content stays on the device. There is no account, no server and no third-party code.
 
 <p align="center"><img src="DualPane/Assets.xcassets/AppIcon.appiconset/AppIcon.png" width="128" alt="DualPane icon"></p>
 
@@ -14,6 +14,29 @@ Everything stays on the device. There is no account, no server and no third-part
 - **Web pane** with address bar and Google search. Videos play inside the pane.
 - **PDF pane** that remembers your page.
 - **Notes pane** that saves as you type, to DualPane or straight to a Markdown file.
+
+- **Backup and Restore** in Settings: workspaces, notes and web addresses in one file.
+- **Update check** that tells you when a newer build is ready and what changed.
+
+## Install
+
+Get `DualPane.ipa` from [Releases](../../releases). The [`nightly`](../../releases/tag/nightly) release always has the latest build. The IPA is unsigned, so it needs one of these on the iPhone:
+
+- **LiveContainer:** tap **+ → Install from URL** and paste `https://github.com/jossammil/dualpane/releases/download/nightly/DualPane.ipa`. If choosing files or folders doesn't work, turn on **Fix File Picker** in LiveContainer's settings for DualPane. Opening a file *from* another app into DualPane doesn't work there; use DualPane's own file buttons.
+- **SideStore or AltStore:** install the `.ipa`, or add the source `https://github.com/jossammil/dualpane/releases/latest/download/apps.json`.
+- **Xcode:** see [Build](#build).
+
+### Updating
+
+DualPane checks GitHub when you open it (**Settings → Updates**) and puts a dot on the Workspaces button when a newer build is ready. iOS doesn't let an app replace itself, so DualPane hands the update to the app that installed it:
+
+- **LiveContainer:** DualPane copies the download link and switches to LiveContainer. Tap **+ → Install from URL**, paste, and choose to replace DualPane. Your workspaces and notes are kept.
+- **SideStore or AltStore:** DualPane opens the store's installer directly.
+- Or download the `.ipa` in Safari.
+
+Choose **Nightly** to get every change, or **Releases only** for numbered versions.
+
+The update check downloads one small file from GitHub and sends nothing about you or your content. You can turn it off.
 
 ## Notes, Obsidian and Apple Notes
 
@@ -50,6 +73,12 @@ Run the tests:
 ```bash
 xcodebuild -project DualPane.xcodeproj -scheme DualPane \
   -destination 'platform=iOS Simulator,name=iPhone 17 Pro' -derivedDataPath .build test
+```
+
+Build an unsigned `.ipa` into `dist/`:
+
+```bash
+scripts/package-ipa.sh
 ```
 
 UI tests launch the app with `--ui-testing`, which uses temporary data and never touches saved workspaces.

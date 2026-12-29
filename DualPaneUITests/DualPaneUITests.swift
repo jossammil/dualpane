@@ -115,6 +115,27 @@ final class DualPaneUITests: XCTestCase {
         XCTAssertEqual(editor.value as? String, "Rotation-safe note")
     }
 
+    func testSettingsOpensFromWorkspaceMenuAndList() {
+        let app = launchIsolatedApp()
+
+        let workspaceActions = app.buttons["Workspace actions"]
+        XCTAssertTrue(workspaceActions.waitForExistence(timeout: 5))
+        workspaceActions.tap()
+        app.buttons["Settings"].firstMatch.tap()
+        XCTAssertTrue(app.navigationBars["Settings"].waitForExistence(timeout: 3))
+        XCTAssertTrue(app.buttons["Check for Updates"].exists)
+
+        let settingsScreenshot = XCTAttachment(screenshot: app.screenshot())
+        settingsScreenshot.name = "Settings"
+        settingsScreenshot.lifetime = .keepAlways
+        add(settingsScreenshot)
+
+        app.buttons["Done"].tap()
+        app.buttons["Workspaces"].tap()
+        app.buttons["Settings"].firstMatch.tap()
+        XCTAssertTrue(app.navigationBars["Settings"].waitForExistence(timeout: 3))
+    }
+
     func testNotesMenuOffersFilesAppleNotesAndObsidian() {
         let app = launchIsolatedApp()
 

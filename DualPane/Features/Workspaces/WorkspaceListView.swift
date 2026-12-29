@@ -4,6 +4,7 @@ import SwiftUI
 struct WorkspaceListView: View {
     @Environment(\.dismiss) private var dismiss
     @Environment(\.modelContext) private var modelContext
+    @Environment(Updater.self) private var updater
     @Query(sort: \Workspace.updatedAt, order: .reverse) private var workspaces: [Workspace]
 
     @Binding var selectedWorkspaceID: UUID?
@@ -20,6 +21,15 @@ struct WorkspaceListView: View {
                     )
                 } else {
                     List {
+                        if let info = updater.availableBuild {
+                            NavigationLink {
+                                UpdateDetailView(info: info)
+                            } label: {
+                                Label("\(info.title) is ready", systemImage: "arrow.down.circle.fill")
+                                    .foregroundStyle(.tint)
+                            }
+                        }
+
                         ForEach(workspaces) { workspace in
                             Button {
                                 open(workspace)
@@ -49,7 +59,13 @@ struct WorkspaceListView: View {
                 ToolbarItem(placement: .cancellationAction) {
                     Button("Done") { dismiss() }
                 }
-                ToolbarItem(placement: .primaryAction) {
+                ToolbarItemGroup(placement: .primaryAction) {
+                    NavigationLink {
+                        SettingsView()
+                    } label: {
+                        Label("Settings", systemImage: "gearshape")
+                    }
+
                     Button(action: createWorkspace) {
                         Label("New Workspace", systemImage: "plus")
                     }

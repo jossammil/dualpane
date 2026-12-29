@@ -6,7 +6,9 @@ struct WorkspaceEditorView: View {
     @Bindable var workspace: Workspace
     let paneRuntimes: PaneRuntimeStore
     let showWorkspaces: () -> Void
+    let showSettings: () -> Void
 
+    @Environment(Updater.self) private var updater
     @State private var maximizedPaneID: UUID?
     @State private var showsRenamePrompt = false
     @State private var renameDraft = ""
@@ -37,7 +39,7 @@ struct WorkspaceEditorView: View {
                     }
 
                     if usesOverlayChrome {
-                        compactWorkspaceBar(safeAreaInsets: safeAreaInsets)
+                        compactWorkspaceBar(isLandscape: isLandscape, safeAreaInsets: safeAreaInsets)
                             .zIndex(10)
                     }
                 }
@@ -76,6 +78,7 @@ struct WorkspaceEditorView: View {
             Button(action: showWorkspaces) {
                 Label("Workspaces", systemImage: "square.stack")
             }
+            .updateDot(updater.availableBuild != nil)
         }
 
         ToolbarItemGroup(placement: .topBarTrailing) {
@@ -88,45 +91,20 @@ struct WorkspaceEditorView: View {
             }
 
             Menu {
-                Button(action: beginRename) {
-                    Label("Rename Workspace", systemImage: "pencil")
-                }
-                Button(action: swapPanes) {
-                    Label("Swap Panes", systemImage: "arrow.up.arrow.down")
-                }
-                Button {
-                    workspace.splitFraction = 0.5
-                    workspace.updatedAt = .now
-                } label: {
-                    Label("Equal Split", systemImage: "equal")
-                }
-
-                Divider()
-                Toggle(isOn: edgeToEdgeBinding) {
-                    Label("Edge to Edge", systemImage: "arrow.up.left.and.arrow.down.right")
-                }
-
-                if isLandscape && !workspace.usesEdgeToEdge {
-                    Button {
-                        withAnimation(.easeInOut(duration: 0.18)) {
-                            usesCompactChrome = true
-                        }
-                    } label: {
-                        Label("Full Screen", systemImage: "rectangle.expand.vertical")
-                    }
-                }
+                workspaceMenuItems(isLandscape: isLandscape, offersFullScreen: isLandscape && !workspace.usesEdgeToEdge)
             } label: {
                 Label("Workspace actions", systemImage: "ellipsis.circle")
             }
         }
     }
 
-    private func compactWorkspaceBar(safeAreaInsets: EdgeInsets) -> some View {
+    private func compactWorkspaceBar(isLandscape: Bool, safeAreaInsets: EdgeInsets) -> some View {
         HStack(spacing: 2) {
             Button(action: showWorkspaces) {
                 Image(systemName: "square.stack")
                     .frame(width: 28, height: 28)
             }
+            .updateDot(updater.availableBuild != nil)
             .accessibilityLabel("Workspaces")
 
             Text(workspace.name)
@@ -146,23 +124,7 @@ struct WorkspaceEditorView: View {
             }
 
             Menu {
-                Button(action: beginRename) {
-                    Label("Rename Workspace", systemImage: "pencil")
-                }
-                Button(action: swapPanes) {
-                    Label("Swap Panes", systemImage: "arrow.left.arrow.right")
-                }
-                Button {
-                    workspace.splitFraction = 0.5
-                    workspace.updatedAt = .now
-                } label: {
-                    Label("Equal Split", systemImage: "equal")
-                }
-
-                Divider()
-                Toggle(isOn: edgeToEdgeBinding) {
-                    Label("Edge to Edge", systemImage: "arrow.up.left.and.arrow.down.right")
-                }
+                workspaceMenuItems(isLandscape: isLandscape, offersFullScreen: false)
             } label: {
                 Image(systemName: "ellipsis")
                     .frame(width: 28, height: 28)
@@ -191,6 +153,41 @@ struct WorkspaceEditorView: View {
         .overlay(alignment: .bottom) { Divider() }
         .padding(.top, workspace.usesEdgeToEdge ? safeAreaInsets.top : 0)
         .accessibilityIdentifier("Compact workspace bar")
+    }
+
+    @ViewBuilder
+    private func workspaceMenuItems(isLandscape: Bool, offersFullScreen: Bool) -> some View {
+        Button(action: beginRename) {
+            Label("Rename Workspace", systemImage: "pencil")
+        }
+        Button(action: swapPanes) {
+            Label("Swap Panes", systemImage: isLandscape ? "arrow.left.arrow.right" : "arrow.up.arrow.down")
+        }
+        Button {
+            workspace.splitFraction = 0.5
+            workspace.updatedAt = .now
+        } label: {
+            Label("Equal Split", systemImage: "equal")
+        }
+
+        Divider()
+        Toggle(isOn: edgeToEdgeBinding) {
+            Label("Edge to Edge", systemImage: "arrow.up.left.and.arrow.down.right")
+        }
+        if offersFullScreen {
+            Button {
+                withAnimation(.easeInOut(duration: 0.18)) {
+                    usesCompactChrome = true
+                }
+            } label: {
+                Label("Full Screen", systemImage: "rectangle.expand.vertical")
+            }
+        }
+
+        Divider()
+        Button(action: showSettings) {
+            Label("Settings", systemImage: "gearshape")
+        }
     }
 
     private var edgeToEdgeBinding: Binding<Bool> {
@@ -253,5 +250,20 @@ struct WorkspaceEditorView: View {
         workspace.paneB = originalPaneA
         workspace.updatedAt = .now
         try? modelContext.save()
+    }
+}
+
+private extension View {
+    /// Marks a button when a newer DualPane is ready to install.
+    func updateDot(_ isVisible: Bool) -> some View {
+        overlay(alignment: .topTrailing) {
+            if isVisible {
+                Circle()
+                    .fill(.red)
+                    .frame(width: 7, height: 7)
+                    .allowsHitTesting(false)
+            }
+        }
+        .accessibilityValue(isVisible ? "Update available" : "")
     }
 }

@@ -4,15 +4,17 @@ import SwiftUI
 @main
 struct DualPaneApp: App {
     @StateObject private var noteVaultStore: NoteVaultStore
+    @State private var settings: AppSettings
+    @State private var updater = Updater()
 
-    // Device UI tests must never edit the user's workspaces or connected vault.
-    private static var usesTemporaryTestData: Bool {
+    // UI tests must never edit saved workspaces or a connected vault.
+    static let usesTemporaryTestData: Bool = {
         #if DEBUG
         ProcessInfo.processInfo.arguments.contains("--ui-testing")
         #else
         false
         #endif
-    }
+    }()
 
     init() {
         let defaults: UserDefaults
@@ -21,6 +23,11 @@ struct DualPaneApp: App {
         } else {
             defaults = .standard
         }
+        let settings = AppSettings(defaults: defaults)
+        if Self.usesTemporaryTestData {
+            settings.checksForUpdates = false
+        }
+        _settings = State(initialValue: settings)
         _noteVaultStore = StateObject(wrappedValue: NoteVaultStore(defaults: defaults))
     }
 
@@ -28,6 +35,8 @@ struct DualPaneApp: App {
         WindowGroup {
             RootView()
                 .environmentObject(noteVaultStore)
+                .environment(settings)
+                .environment(updater)
         }
         .modelContainer(
             for: [Workspace.self, PaneState.self],

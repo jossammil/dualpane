@@ -4,10 +4,13 @@ import SwiftUI
 struct RootView: View {
     @Environment(\.modelContext) private var modelContext
     @Environment(\.scenePhase) private var scenePhase
+    @Environment(AppSettings.self) private var settings
+    @Environment(Updater.self) private var updater
     @Query(sort: \Workspace.lastOpenedAt, order: .reverse) private var workspaces: [Workspace]
 
     @State private var selectedWorkspaceID: UUID?
     @State private var showsWorkspaceList = false
+    @State private var showsSettings = false
     @State private var pendingIncomingNote: PendingIncomingNote?
     @State private var incomingNoteErrorMessage: String?
     @StateObject private var paneRuntimes = PaneRuntimeStore()
@@ -26,7 +29,8 @@ struct RootView: View {
                 WorkspaceEditorView(
                     workspace: workspace,
                     paneRuntimes: paneRuntimes,
-                    showWorkspaces: { showsWorkspaceList = true }
+                    showWorkspaces: { showsWorkspaceList = true },
+                    showSettings: { showsSettings = true }
                 )
                 .id(workspace.id)
             } else {
@@ -36,6 +40,16 @@ struct RootView: View {
         }
         .sheet(isPresented: $showsWorkspaceList) {
             WorkspaceListView(selectedWorkspaceID: $selectedWorkspaceID)
+        }
+        .sheet(isPresented: $showsSettings) {
+            NavigationStack {
+                SettingsView()
+                    .toolbar {
+                        ToolbarItem(placement: .confirmationAction) {
+                            Button("Done") { showsSettings = false }
+                        }
+                    }
+            }
         }
         .confirmationDialog(
             pendingIncomingNote.map { "Open \($0.snapshot.displayName)?" } ?? "Open note?",
@@ -65,9 +79,12 @@ struct RootView: View {
             }
             self.selectedWorkspaceID = ids.first
         }
-        .onChange(of: scenePhase) { _, newPhase in
-            guard newPhase != .active else { return }
-            try? modelContext.save()
+        .onChange(of: scenePhase, initial: true) { _, newPhase in
+            if newPhase == .active {
+                if settings.checksForUpdates { updater.check(channel: settings.updateChannel) }
+            } else {
+                try? modelContext.save()
+            }
         }
         .onOpenURL(perform: prepareIncomingNote)
     }
