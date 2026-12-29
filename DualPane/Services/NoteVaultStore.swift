@@ -5,6 +5,8 @@ import Foundation
 final class NoteVaultStore: ObservableObject {
     @Published private(set) var folderBookmarkData: Data?
     @Published private(set) var vaultName: String?
+    /// The vault's notes from the last time it was read, so the list appears right away.
+    @Published private(set) var notes: [VaultNote]?
 
     private let defaults: UserDefaults
     private let bookmarkKey = "notes.obsidianVaultBookmark"
@@ -27,6 +29,7 @@ final class NoteVaultStore: ObservableObject {
 
         folderBookmarkData = bookmarkData
         vaultName = name
+        notes = nil
         defaults.set(bookmarkData, forKey: bookmarkKey)
         defaults.set(name, forKey: nameKey)
     }
@@ -34,8 +37,35 @@ final class NoteVaultStore: ObservableObject {
     func disconnect() {
         folderBookmarkData = nil
         vaultName = nil
+        notes = nil
         defaults.removeObject(forKey: bookmarkKey)
         defaults.removeObject(forKey: nameKey)
+    }
+
+    /// Replaces an out-of-date permission for the connected vault.
+    func renewBookmark(_ old: Data, with new: Data) {
+        guard folderBookmarkData == old else { return }
+        folderBookmarkData = new
+        defaults.set(new, forKey: bookmarkKey)
+    }
+
+    @discardableResult
+    func refreshNotes() async throws -> [VaultNote] {
+        guard let bookmark = folderBookmarkData else { return [] }
+        let found = try await Task.detached(priority: .userInitiated) {
+            try NoteFileService.vaultNotes(folderBookmarkData: bookmark)
+        }.value
+        if found != notes { notes = found }
+        return found
+    }
+
+    func createNote(named name: String, text: String = "") async throws -> VaultNote {
+        guard let bookmark = folderBookmarkData else { throw NoteFileError.missingBookmark }
+        let note = try await Task.detached(priority: .userInitiated) {
+            try NoteFileService.createVaultNote(folderBookmarkData: bookmark, named: name, initialText: text)
+        }.value
+        notes = nil
+        return note
     }
 }
 

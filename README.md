@@ -11,10 +11,13 @@ Your content stays on the device. There is no account, no server and no third-pa
 - **Two panes, any content.** Drag the divider to resize, swap the panes, or double-tap a pane's header to fill the screen with it.
 - **Workspaces.** Save as many pairs of panes as you like and switch between them.
 - **Edge to Edge** uses the whole screen in portrait and landscape, with small see-through controls.
-- **Web pane** with address bar and Google search. Videos play inside the pane.
-- **PDF pane** that remembers your page.
+- **Web pane** with address bar, Google search, Find in Page and Desktop Site. Videos play inside the pane.
+- **PDF pane** that remembers your page. **Keep a Copy in DualPane** if the original might move.
 - **Notes pane** that saves as you type, to DualPane or straight to a Markdown file.
-
+- **Panes that work together:**
+  - Select text in a web page or PDF and tap **Add to Note**. DualPane adds the quote, its source and the date to the note in the other pane. **Add with Comment…** adds your own words too.
+  - Touch and hold a link, then **Open in Other Pane**.
+  - Download a PDF from a website and open it next to the page.
 - **Backup and Restore** in Settings: workspaces, notes and web addresses in one file.
 - **Update check** that tells you when a newer build is ready and what changed.
 
@@ -45,9 +48,11 @@ Every notes pane starts as a note stored in DualPane. The **•••** button o
 - **Open Markdown or Text…** edits an existing `.md` or text file in place.
 - **Save a Markdown Copy…** exports the note without changing where it's stored.
 - **Share to Apple Notes…** opens the share sheet with the note's text.
-- **Make Internal Copy** stops editing the file and keeps the text in DualPane.
+- **Find in Note** searches the note.
+- **Keep a Copy in DualPane** stops editing the file and keeps the text in DualPane.
+- **Show Earlier DualPane Note** goes back to what the pane held before you opened a file.
 
-DualPane checks a file right before each save. If another app changed it, you choose whether to reload it, overwrite it, or save your version as a copy.
+DualPane checks a file right before each save. If another app changed it, you choose which version to keep, or save yours as a copy. Typing that hasn't reached the file yet is kept, even if DualPane closes.
 
 ### Connect an Obsidian vault in iCloud
 
@@ -55,6 +60,8 @@ DualPane checks a file right before each save. If another app changed it, you ch
 2. Go to **iCloud Drive → Obsidian** and select the *named vault folder inside it*, not the outer `Obsidian` folder.
 3. Use **Open from [vault name]…** to search the vault or create a note.
 4. **Open in Obsidian** jumps to the same note in the Obsidian app.
+
+Change or disconnect the vault in **Settings**.
 
 Apple Notes doesn't let other apps edit its notes, so that link is copy-only: share from DualPane to Notes, or export an Apple Note as Markdown and open the file in DualPane.
 

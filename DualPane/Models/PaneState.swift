@@ -18,6 +18,20 @@ final class PaneState {
     var pdfLastKnownFilename: String?
     var pdfLastPageIndex: Int?
 
+    // Added in 1.1. New fields must be optional or have a default, so saved data keeps opening.
+
+    /// Edits that haven't reached the linked file yet.
+    var noteDraftText: String?
+    /// The DualPane note this pane held before a file was linked.
+    var noteInternalText: String?
+    /// The vault this note belongs to, so connecting another vault doesn't redirect it.
+    var noteVaultBookmarkData: Data?
+    var noteVaultName: String?
+    var noteShowsPreview: Bool = false
+    /// A PDF kept by DualPane, relative to its Downloads folder.
+    var pdfStoredFileName: String?
+    var webPrefersDesktopSite: Bool = false
+
     init(
         id: UUID = UUID(),
         contentType: PaneContentType = .empty,
@@ -74,28 +88,59 @@ final class PaneState {
     }
 
     func attachLinkedNote(bookmarkData: Data, snapshot: NoteFileSnapshot) {
+        keepInternalNote()
         contentType = .notes
         noteStorageKind = .linkedFile
         noteFileBookmarkData = bookmarkData
         noteFileRelativePath = nil
+        noteVaultBookmarkData = nil
+        noteVaultName = nil
+        noteDraftText = nil
         applyNoteSnapshot(snapshot)
     }
 
-    func attachVaultNote(relativePath: String, snapshot: NoteFileSnapshot) {
+    func attachVaultNote(
+        relativePath: String,
+        vaultBookmarkData: Data?,
+        vaultName: String?,
+        snapshot: NoteFileSnapshot
+    ) {
+        keepInternalNote()
         contentType = .notes
         noteStorageKind = .obsidianVault
         noteFileBookmarkData = nil
         noteFileRelativePath = relativePath
+        noteVaultBookmarkData = vaultBookmarkData
+        noteVaultName = vaultName
+        noteDraftText = nil
         applyNoteSnapshot(snapshot)
     }
 
-    func detachNoteAsInternalCopy() {
+    /// Stops using the linked file and keeps `text` as a note stored in DualPane.
+    func detachNoteAsInternalCopy(text: String) {
         noteStorageKind = .internalNote
+        noteText = text
+        noteDraftText = nil
         noteFileBookmarkData = nil
         noteFileRelativePath = nil
         noteFileDisplayName = nil
+        noteVaultBookmarkData = nil
+        noteVaultName = nil
         noteLastKnownContentHash = nil
         noteLastKnownModificationDate = nil
+    }
+
+    /// Goes back to the DualPane note that a linked file or another note replaced.
+    func restoreInternalNote() {
+        guard let earlierText = noteInternalText else { return }
+        let replacedText = noteStorageKind == .internalNote && !noteText.isEmpty ? noteText : nil
+        detachNoteAsInternalCopy(text: earlierText)
+        noteInternalText = replacedText
+    }
+
+    private func keepInternalNote() {
+        guard noteStorageKind == .internalNote, !noteText.isEmpty, noteText != noteInternalText else { return }
+        noteInternalText = [noteInternalText, noteText].compactMap { $0 }.joined(separator: "\n\n---\n\n")
     }
 
     func applyNoteSnapshot(_ snapshot: NoteFileSnapshot) {
@@ -105,8 +150,25 @@ final class PaneState {
         noteLastKnownModificationDate = snapshot.modificationDate
     }
 
+    func showPDF(bookmarkData: Data?, storedFileName: String?, name: String) {
+        // Choosing the same file again, for example after a restore, keeps the page.
+        if pdfLastKnownFilename != name { pdfLastPageIndex = nil }
+        contentType = .pdf
+        pdfBookmarkData = bookmarkData
+        pdfStoredFileName = storedFileName
+        pdfLastKnownFilename = name
+    }
+
+    func closePDF() {
+        pdfBookmarkData = nil
+        pdfStoredFileName = nil
+        pdfLastKnownFilename = nil
+        pdfLastPageIndex = nil
+        contentType = .empty
+    }
+
     func duplicate() -> PaneState {
-        PaneState(
+        let copy = PaneState(
             contentType: contentType,
             displayTitle: displayTitle,
             webURLString: webURLString,
@@ -121,6 +183,14 @@ final class PaneState {
             pdfLastKnownFilename: pdfLastKnownFilename,
             pdfLastPageIndex: pdfLastPageIndex
         )
+        copy.noteDraftText = noteDraftText
+        copy.noteInternalText = noteInternalText
+        copy.noteVaultBookmarkData = noteVaultBookmarkData
+        copy.noteVaultName = noteVaultName
+        copy.noteShowsPreview = noteShowsPreview
+        copy.pdfStoredFileName = pdfStoredFileName
+        copy.webPrefersDesktopSite = webPrefersDesktopSite
+        return copy
     }
 
     private static func hostName(from value: String) -> String? {

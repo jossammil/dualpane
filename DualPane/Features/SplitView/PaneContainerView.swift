@@ -1,53 +1,38 @@
 import SwiftUI
 
 struct PaneContainerView: View {
+    @Environment(WorkspaceSession.self) private var session
+    /// Which file a note uses depends on the connected vault.
+    @EnvironmentObject private var vaultStore: NoteVaultStore
     @Bindable var pane: PaneState
     let paneLabel: String
-    let isMaximized: Bool
     let usesOverlayHeader: Bool
     let overlayInsets: EdgeInsets
-    let paneRuntimes: PaneRuntimeStore
-    let toggleMaximize: () -> Void
 
     var body: some View {
-        Group {
-            if usesOverlayHeader {
-                ZStack(alignment: .top) {
-                    Color(uiColor: .systemBackground)
-
-                    paneBody
-                        .padding(.top, overlayInsets.top + 28)
-                        .frame(maxWidth: .infinity, maxHeight: .infinity)
-
-                    paneHeader(isCompact: true)
-                        .padding(.top, overlayInsets.top)
-                        .padding(.leading, overlayInsets.leading)
-                        .padding(.trailing, overlayInsets.trailing)
-                        .zIndex(2)
-                }
-            } else {
-                VStack(spacing: 0) {
-                    paneHeader(isCompact: false)
-                    Divider()
-                    paneBody
-                        .frame(maxWidth: .infinity, maxHeight: .infinity)
-                }
-            }
+        VStack(spacing: 0) {
+            paneHeader
+            if !usesOverlayHeader { Divider() }
+            paneBody
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
         .background(Color(uiColor: .systemBackground))
         .accessibilityElement(children: .contain)
         .accessibilityLabel(paneLabel)
     }
 
-    private func paneHeader(isCompact: Bool) -> some View {
+    private var paneHeader: some View {
         PaneHeaderView(
             pane: pane,
             paneLabel: paneLabel,
-            isMaximized: isMaximized,
-            isCompact: isCompact,
-            toggleMaximize: toggleMaximize
+            isMaximized: session.maximizedPaneID == pane.id,
+            isCompact: usesOverlayHeader,
+            toggleMaximize: { session.toggleMaximize(pane) }
         )
-        .onTapGesture(count: 2, perform: toggleMaximize)
+        .onTapGesture(count: 2) { session.toggleMaximize(pane) }
+        .padding(.top, usesOverlayHeader ? overlayInsets.top : 0)
+        .padding(.leading, usesOverlayHeader ? overlayInsets.leading : 0)
+        .padding(.trailing, usesOverlayHeader ? overlayInsets.trailing : 0)
     }
 
     @ViewBuilder
@@ -58,9 +43,12 @@ struct PaneContainerView: View {
         case .pdf:
             PDFPaneView(pane: pane)
         case .web:
-            WebPaneView(pane: pane, controller: paneRuntimes.webController(for: pane.id))
+            let controller = session.runtimes.webController(for: pane.id)
+            WebPaneView(pane: pane, controller: controller)
+                // A suspended page comes back as a new controller, which needs a fresh view.
+                .id(ObjectIdentifier(controller))
         case .notes:
-            NotesPaneView(pane: pane)
+            NotesPaneView(pane: pane, editor: session.runtimes.noteEditor(for: pane))
         }
     }
 }

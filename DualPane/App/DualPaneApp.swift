@@ -4,8 +4,10 @@ import SwiftUI
 @main
 struct DualPaneApp: App {
     @StateObject private var noteVaultStore: NoteVaultStore
+    @StateObject private var paneRuntimes: PaneRuntimeStore
     @State private var settings: AppSettings
     @State private var updater = Updater()
+    private let modelContainer: ModelContainer
 
     // UI tests must never edit saved workspaces or a connected vault.
     static let usesTemporaryTestData: Bool = {
@@ -28,19 +30,38 @@ struct DualPaneApp: App {
             settings.checksForUpdates = false
         }
         _settings = State(initialValue: settings)
-        _noteVaultStore = StateObject(wrappedValue: NoteVaultStore(defaults: defaults))
+        let noteVaultStore = NoteVaultStore(defaults: defaults)
+        _noteVaultStore = StateObject(wrappedValue: noteVaultStore)
+        _paneRuntimes = StateObject(wrappedValue: PaneRuntimeStore(vaultStore: noteVaultStore))
+        do {
+            modelContainer = try Self.makeModelContainer()
+        } catch {
+            fatalError("The saved workspaces could not be opened: \(error)")
+        }
     }
 
     var body: some Scene {
         WindowGroup {
             RootView()
                 .environmentObject(noteVaultStore)
+                .environmentObject(paneRuntimes)
                 .environment(settings)
                 .environment(updater)
         }
-        .modelContainer(
-            for: [Workspace.self, PaneState.self],
-            inMemory: Self.usesTemporaryTestData
-        )
+        .modelContainer(modelContainer)
+    }
+
+    /// Names the file, which is SwiftData's usual one. Left to choose, SwiftData prefers an app
+    /// group's folder, and inside LiveContainer that folder is shared with other apps.
+    private static func makeModelContainer() throws -> ModelContainer {
+        let configuration: ModelConfiguration
+        if usesTemporaryTestData {
+            configuration = ModelConfiguration(isStoredInMemoryOnly: true)
+        } else {
+            let folder = URL.applicationSupportDirectory
+            try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+            configuration = ModelConfiguration(url: folder.appending(path: "default.store"))
+        }
+        return try ModelContainer(for: Workspace.self, PaneState.self, configurations: configuration)
     }
 }

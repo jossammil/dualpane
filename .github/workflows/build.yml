@@ -28,7 +28,12 @@ jobs:
         run: |
           xcodebuild -quiet -project DualPane.xcodeproj -scheme DualPane \
             -destination 'platform=iOS Simulator,name=iPhone 17,OS=27.2' \
-            -derivedDataPath build/tests -only-testing:DualPaneTests test
+            -derivedDataPath build/tests -resultBundlePath build/tests.xcresult \
+            -only-testing:DualPaneTests test
+
+      - name: Show why tests failed
+        if: failure()
+        run: xcrun xcresulttool get test-results summary --path build/tests.xcresult
 
       - name: Build unsigned IPA
         run: |

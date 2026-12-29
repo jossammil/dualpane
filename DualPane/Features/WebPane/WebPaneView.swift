@@ -1,35 +1,44 @@
-import Combine
 import SwiftUI
 
 struct WebPaneView: View {
     @Environment(\.openURL) private var openURL
+    @Environment(WorkspaceSession.self) private var session
     @Bindable var pane: PaneState
-    @ObservedObject var controller: WebViewController
+    let controller: WebViewController
 
     @State private var showsAddressEntry = false
-    @State private var addressDraft = ""
 
     var body: some View {
         VStack(spacing: 0) {
             browserToolbar
             Divider()
+                .overlay(alignment: .top) { LoadProgressBar(controller: controller) }
             browserContent
         }
         .onAppear {
-            addressDraft = controller.currentURLString ?? pane.webURLString ?? ""
+            controller.actions = WebPaneActions(
+                openInOtherPane: { [session, paneID = pane.id] in session.openInOtherPane($0, from: paneID) },
+                downloadFinished: { [session, paneID = pane.id] in session.downloadFinished($0, from: paneID) },
+                downloadFailed: { [session] in session.show($0) },
+                capture: { [session, pane] in session.capture($0, from: pane, withComment: $1) }
+            )
+            controller.setPrefersDesktopSite(pane.webPrefersDesktopSite)
             controller.loadStoredAddressIfNeeded(pane.webURLString)
         }
-        .onReceive(controller.$currentURLString.compactMap { $0 }) { value in
-            pane.webURLString = value
-            addressDraft = value
+        .onChange(of: controller.currentURLString) { _, address in
+            guard let address else { return }
+            // Don't leave the last website's title over a page that has none.
+            if URL(string: address)?.host != pane.webURLString.flatMap(URL.init(string:))?.host { pane.displayTitle = nil }
+            pane.webURLString = address
         }
-        .onReceive(controller.$pageTitle) { title in
-            if let title, !title.isEmpty {
-                pane.displayTitle = title
-            }
+        .onChange(of: controller.pageTitle) { _, title in
+            if let title, !title.isEmpty { pane.displayTitle = title }
+        }
+        .onChange(of: pane.webPrefersDesktopSite) { _, isOn in
+            controller.setPrefersDesktopSite(isOn)
         }
         .sheet(isPresented: $showsAddressEntry) {
-            addressSheet
+            AddressEntryView(address: address ?? "", open: open)
                 .presentationDetents([.height(190)])
         }
     }
@@ -51,16 +60,13 @@ struct WebPaneView: View {
             .accessibilityLabel("Forward")
 
             Button {
-                addressDraft = controller.currentURLString ?? pane.webURLString ?? ""
                 showsAddressEntry = true
             } label: {
                 HStack(spacing: 4) {
-                    if controller.isLoading {
-                        ProgressView()
-                            .controlSize(.mini)
-                    } else {
-                        Image(systemName: "lock.fill")
+                    if address != nil {
+                        Image(systemName: controller.isSecure ? "lock.fill" : "lock.slash")
                             .font(.caption2)
+                            .foregroundStyle(controller.isSecure || controller.isLoading ? Color.secondary : Color.orange)
                     }
                     Text(addressLabel)
                         .lineLimit(1)
@@ -73,53 +79,94 @@ struct WebPaneView: View {
             }
             .buttonStyle(.plain)
             .accessibilityLabel("Web address, \(addressLabel)")
+            .accessibilityValue(address == nil || controller.isLoading ? "" : controller.isSecure ? "Secure" : "Not secure")
 
             Button(action: controller.reloadOrStop) {
                 Image(systemName: controller.isLoading ? "xmark" : "arrow.clockwise")
                     .frame(minWidth: 32, minHeight: 32)
             }
-            .disabled(controller.currentURLString == nil && pane.webURLString == nil)
+            .disabled(address == nil)
             .accessibilityLabel(controller.isLoading ? "Stop loading" : "Reload")
 
-            Menu {
-                Button(action: openCurrentPageInSafari) {
-                    Label("Open in Safari", systemImage: "safari")
-                }
-                .disabled(currentURL == nil)
-
-                Button(role: .destructive, action: closePage) {
-                    Label("Close Page", systemImage: "xmark")
-                }
-            } label: {
-                Image(systemName: "ellipsis")
-                    .frame(minWidth: 32, minHeight: 32)
-            }
-            .accessibilityLabel("Web page actions")
+            pageMenu
         }
         .padding(.horizontal, 6)
         .padding(.vertical, 5)
         .background(Color(uiColor: .tertiarySystemBackground))
     }
 
+    private var pageMenu: some View {
+        Menu {
+            Button(action: controller.findInPage) {
+                Label("Find in Page", systemImage: "magnifyingglass")
+            }
+            .disabled(address == nil || controller.failure != nil)
+
+            Toggle(isOn: $pane.webPrefersDesktopSite) {
+                Label("Desktop Site", systemImage: "desktopcomputer")
+            }
+
+            if let currentURL {
+                Section {
+                    Button {
+                        session.openInOtherPane(currentURL, from: pane.id)
+                    } label: {
+                        Label("Open in Other Pane", systemImage: "rectangle.split.2x1")
+                    }
+                    if controller.isShowingPDF {
+                        Button(action: controller.downloadCurrentPage) {
+                            Label("Download PDF", systemImage: "arrow.down.circle")
+                        }
+                    }
+                    ShareLink(item: currentURL)
+                    Button {
+                        openURL(currentURL)
+                    } label: {
+                        Label("Open in Safari", systemImage: "safari")
+                    }
+                }
+            }
+
+            Button(role: .destructive, action: closePage) {
+                Label("Close Page", systemImage: "xmark")
+            }
+        } label: {
+            Image(systemName: "ellipsis")
+                .frame(minWidth: 32, minHeight: 32)
+        }
+        .accessibilityLabel("Web page actions")
+    }
+
     @ViewBuilder
     private var browserContent: some View {
         if let failure = controller.failure {
-            WebFailureView(
-                failure: failure,
-                retry: controller.retry,
-                openInSafari: openCurrentPageInSafari
-            )
-        } else if controller.currentURLString == nil && pane.webURLString == nil {
+            ContentUnavailableView {
+                Label(failure.title, systemImage: failure.systemImage)
+            } description: {
+                Text(failure.message)
+            } actions: {
+                HStack {
+                    if failure == .invalidAddress {
+                        Button("Enter Address") { showsAddressEntry = true }
+                            .buttonStyle(.borderedProminent)
+                    } else {
+                        Button("Retry", action: controller.retry)
+                            .buttonStyle(.borderedProminent)
+                    }
+                    if let currentURL {
+                        Button("Safari") { openURL(currentURL) }
+                            .buttonStyle(.bordered)
+                    }
+                }
+            }
+        } else if address == nil {
             ContentUnavailableView {
                 Label("Enter a Website", systemImage: "globe")
             } description: {
                 Text("Open an address or search the web with Google.")
             } actions: {
-                Button("Enter Address") {
-                    addressDraft = ""
-                    showsAddressEntry = true
-                }
-                .buttonStyle(.borderedProminent)
+                Button("Enter Address") { showsAddressEntry = true }
+                    .buttonStyle(.borderedProminent)
             }
         } else {
             WebView(controller: controller)
@@ -127,84 +174,102 @@ struct WebPaneView: View {
         }
     }
 
-    private var addressSheet: some View {
-        NavigationStack {
-            Form {
-                TextField("Website or search", text: $addressDraft)
-                    .textInputAutocapitalization(.never)
-                    .autocorrectionDisabled()
-                    .keyboardType(.URL)
-                    .submitLabel(.go)
-                    .onSubmit(loadAddress)
-            }
-            .navigationTitle("Open Website")
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .cancellationAction) {
-                    Button("Cancel") { showsAddressEntry = false }
-                }
-                ToolbarItem(placement: .confirmationAction) {
-                    Button("Go", action: loadAddress)
-                }
-            }
-        }
+    private var address: String? {
+        controller.currentURLString ?? pane.webURLString
     }
 
     private var addressLabel: String {
-        guard let value = controller.currentURLString ?? pane.webURLString,
-              let url = URL(string: value) else {
-            return "Enter address"
-        }
-        return url.host(percentEncoded: false) ?? value
+        guard let address else { return "Enter address" }
+        return currentURL?.host(percentEncoded: false) ?? address
     }
 
     private var currentURL: URL? {
-        let value = controller.currentURLString ?? pane.webURLString
-        return value.flatMap(URL.init(string:))
+        address.flatMap(URL.init(string:))
     }
 
-    private func loadAddress() {
-        switch URLNormalizer.resolve(addressDraft) {
+    private func open(_ input: String) {
+        switch URLNormalizer.resolve(input) {
         case .url(let url):
             pane.webURLString = url.absoluteString
+            pane.displayTitle = nil
             controller.load(url)
-            showsAddressEntry = false
         case .invalid:
             controller.reportInvalidAddress()
-            showsAddressEntry = false
         }
     }
 
-    private func openCurrentPageInSafari() {
-        guard let currentURL else { return }
-        openURL(currentURL)
-    }
-
     private func closePage() {
-        controller.clear()
+        session.runtimes.closeWebPage(for: pane.id)
         pane.webURLString = nil
         pane.displayTitle = nil
         pane.contentType = .empty
     }
 }
 
-private struct WebFailureView: View {
-    let failure: WebLoadFailure
-    let retry: () -> Void
-    let openInSafari: () -> Void
+/// Its own view, so frequent progress updates don't redraw the whole pane.
+private struct LoadProgressBar: View {
+    let controller: WebViewController
 
     var body: some View {
-        ContentUnavailableView {
-            Label(failure.title, systemImage: failure == .offline ? "wifi.slash" : "exclamationmark.triangle")
-        } description: {
-            Text(failure.message)
-        } actions: {
-            HStack {
-                Button("Retry", action: retry)
-                    .buttonStyle(.borderedProminent)
-                Button("Safari", action: openInSafari)
-                    .buttonStyle(.bordered)
+        if controller.isLoading {
+            GeometryReader { proxy in
+                Rectangle()
+                    .fill(.tint)
+                    .frame(width: proxy.size.width * max(0.05, controller.loadProgress))
             }
+            .frame(height: 2)
+            .accessibilityHidden(true)
         }
+    }
+}
+
+private struct AddressEntryView: View {
+    @Environment(\.dismiss) private var dismiss
+    @State var address: String
+    let open: (String) -> Void
+
+    @FocusState private var isFocused: Bool
+
+    var body: some View {
+        NavigationStack {
+            Form {
+                HStack {
+                    TextField("Website or search", text: $address)
+                        .textInputAutocapitalization(.never)
+                        .autocorrectionDisabled()
+                        .keyboardType(.webSearch)
+                        .submitLabel(.go)
+                        .focused($isFocused)
+                        .onSubmit(submit)
+                    if !address.isEmpty {
+                        Button {
+                            address = ""
+                        } label: {
+                            Image(systemName: "xmark.circle.fill")
+                                .foregroundStyle(.secondary)
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityLabel("Clear address")
+                    }
+                }
+            }
+            .navigationTitle("Open Website")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("Cancel") { dismiss() }
+                }
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("Go", action: submit)
+                        .disabled(address.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                }
+            }
+            .onAppear { isFocused = true }
+        }
+    }
+
+    private func submit() {
+        dismiss()
+        open(address)
     }
 }

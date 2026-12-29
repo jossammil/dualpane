@@ -40,17 +40,32 @@ final class NoteFileServiceTests: XCTestCase {
         let noteURL = temporaryDirectory.appendingPathComponent("Shared.md")
         try Data("Original".utf8).write(to: noteURL)
         let reference = NoteFileReference.directURL(noteURL)
-        let session = NoteFileSession()
+        let session = NoteFileSession(reference: reference)
 
-        _ = try await session.open(reference)
+        _ = try await session.open()
         try Data("Changed in Obsidian".utf8).write(to: noteURL, options: .atomic)
 
-        let outcome = try await session.save("Changed in DualPane", to: reference)
+        let outcome = try await session.save("Changed in DualPane")
         guard case .conflict(let diskSnapshot) = outcome else {
             return XCTFail("Expected an external-change conflict")
         }
         XCTAssertEqual(diskSnapshot.text, "Changed in Obsidian")
         XCTAssertEqual(try String(contentsOf: noteURL, encoding: .utf8), "Changed in Obsidian")
+    }
+
+    func testOutOfDatePermissionIsRenewedInsteadOfRejected() throws {
+        let originalURL = temporaryDirectory.appendingPathComponent("Before.md")
+        let movedURL = temporaryDirectory.appendingPathComponent("After.md")
+        try Data("Still here".utf8).write(to: originalURL)
+        let bookmark = try NoteFileService.bookmark(for: originalURL)
+        try FileManager.default.moveItem(at: originalURL, to: movedURL)
+
+        let snapshot = try NoteFileService.snapshot(for: .bookmarkedFile(bookmark))
+
+        XCTAssertEqual(snapshot.text, "Still here")
+        XCTAssertEqual(snapshot.displayName, "After.md")
+        let renewed = try XCTUnwrap(snapshot.renewedBookmarkData)
+        XCTAssertNil(try NoteFileService.snapshot(for: .bookmarkedFile(renewed)).renewedBookmarkData)
     }
 
     func testVaultListingFindsMarkdownAndSkipsObsidianConfiguration() throws {

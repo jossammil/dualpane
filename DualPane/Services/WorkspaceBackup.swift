@@ -26,6 +26,9 @@ struct WorkspaceBackup: Codable, Equatable {
         var noteStorage: String
         var noteRelativePath: String?
         var noteFileName: String?
+        /// Optional, because backups made before 1.1 don't have it.
+        var noteVaultName: String?
+        var noteInternalText: String?
         var pdfFileName: String?
         var pdfPageIndex: Int?
     }
@@ -119,17 +122,19 @@ extension WorkspaceBackup.PaneRecord {
             contentType: pane.contentTypeRawValue,
             displayTitle: pane.displayTitle,
             webURL: pane.webURLString,
-            noteText: pane.noteText,
+            noteText: pane.noteDraftText ?? pane.noteText,
             noteStorage: pane.noteStorageKindRawValue,
             noteRelativePath: pane.noteFileRelativePath,
             noteFileName: pane.noteFileDisplayName,
+            noteVaultName: pane.noteVaultName,
+            noteInternalText: pane.noteInternalText,
             pdfFileName: pane.pdfLastKnownFilename,
             pdfPageIndex: pane.pdfLastPageIndex
         )
     }
 
     func makePane() -> PaneState {
-        PaneState(
+        let pane = PaneState(
             contentType: PaneContentType(rawValue: contentType) ?? .empty,
             displayTitle: displayTitle,
             webURLString: webURL,
@@ -140,6 +145,9 @@ extension WorkspaceBackup.PaneRecord {
             pdfLastKnownFilename: pdfFileName,
             pdfLastPageIndex: pdfPageIndex
         )
+        pane.noteVaultName = noteVaultName
+        pane.noteInternalText = noteInternalText
+        return pane
     }
 }
 

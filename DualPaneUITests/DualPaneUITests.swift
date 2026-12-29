@@ -43,7 +43,7 @@ final class DualPaneUITests: XCTestCase {
         XCTAssertLessThanOrEqual(paneAContentMenu.frame.height, 30)
         XCTAssertLessThanOrEqual(paneBContentMenu.frame.height, 30)
 
-        let compactLayoutScreenshot = XCTAttachment(screenshot: app.screenshot())
+        let compactLayoutScreenshot = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
         compactLayoutScreenshot.name = "Compact landscape layout"
         compactLayoutScreenshot.lifetime = .keepAlways
         add(compactLayoutScreenshot)
@@ -82,7 +82,7 @@ final class DualPaneUITests: XCTestCase {
         XCTAssertLessThanOrEqual(paneA.frame.minX, landscapeWindowFrame.minX + 1)
         XCTAssertGreaterThanOrEqual(paneB.frame.maxX, landscapeWindowFrame.maxX - 1)
 
-        let edgeLayoutScreenshot = XCTAttachment(screenshot: app.screenshot())
+        let edgeLayoutScreenshot = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
         edgeLayoutScreenshot.name = "Hybrid edge-to-edge landscape"
         edgeLayoutScreenshot.lifetime = .keepAlways
         add(edgeLayoutScreenshot)
@@ -125,7 +125,7 @@ final class DualPaneUITests: XCTestCase {
         XCTAssertTrue(app.navigationBars["Settings"].waitForExistence(timeout: 3))
         XCTAssertTrue(app.buttons["Check for Updates"].exists)
 
-        let settingsScreenshot = XCTAttachment(screenshot: app.screenshot())
+        let settingsScreenshot = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
         settingsScreenshot.name = "Settings"
         settingsScreenshot.lifetime = .keepAlways
         add(settingsScreenshot)
@@ -153,7 +153,7 @@ final class DualPaneUITests: XCTestCase {
         XCTAssertTrue(app.buttons["Share to Apple Notes…"].exists)
         XCTAssertTrue(app.buttons["Connect Obsidian Vault…"].exists)
 
-        let notesMenuScreenshot = XCTAttachment(screenshot: app.screenshot())
+        let notesMenuScreenshot = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
         notesMenuScreenshot.name = "Notes integrations menu"
         notesMenuScreenshot.lifetime = .keepAlways
         add(notesMenuScreenshot)

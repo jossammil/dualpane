@@ -6,6 +6,8 @@ struct NoteFileSnapshot: Equatable, Sendable {
     let contentHash: String
     let modificationDate: Date?
     let displayName: String
+    /// Set when iOS reported the saved permission as out of date and it was renewed.
+    var renewedBookmarkData: Data?
 }
 
 struct VaultNote: Identifiable, Equatable, Sendable {
@@ -29,17 +31,6 @@ enum NoteFileReference: Hashable, Sendable {
     case bookmarkedFile(Data)
     case obsidianVault(folderBookmarkData: Data, relativePath: String)
     case directURL(URL)
-
-    fileprivate var identity: String {
-        switch self {
-        case .bookmarkedFile(let data):
-            "file:\(NoteFileService.contentHash(for: data))"
-        case .obsidianVault(let data, let relativePath):
-            "vault:\(NoteFileService.contentHash(for: data)):\(relativePath)"
-        case .directURL(let url):
-            "url:\(url.standardizedFileURL.path)"
-        }
-    }
 }
 
 enum NoteFileSaveOutcome: Equatable, Sendable {
@@ -49,7 +40,6 @@ enum NoteFileSaveOutcome: Equatable, Sendable {
 
 enum NoteFileError: LocalizedError, Equatable {
     case missingBookmark
-    case staleBookmark
     case unavailable
     case invalidTextEncoding
     case writeFailed
@@ -62,8 +52,6 @@ enum NoteFileError: LocalizedError, Equatable {
         switch self {
         case .missingBookmark:
             "The saved file permission is missing. Choose the note again."
-        case .staleBookmark:
-            "The saved file permission is out of date. Choose the file or vault again."
         case .unavailable:
             "The note is missing, offline, or unavailable from its file provider."
         case .invalidTextEncoding:
@@ -115,16 +103,33 @@ enum NoteFileService {
         }
     }
 
-    static func overwrite(_ text: String, at reference: NoteFileReference) throws -> NoteFileSnapshot {
+    /// Writes `text` only if the file still has the content identified by `expectedHash`.
+    /// The check and the write share one coordinated operation, so nothing can slip in between.
+    static func save(
+        _ text: String,
+        replacing expectedHash: String?,
+        at reference: NoteFileReference
+    ) throws -> NoteFileSaveOutcome {
         try withResolvedURL(for: reference) { url in
-            try coordinatedWrite(text, to: url)
+            try coordinatedWrite(text, replacing: expectedHash, to: url)
         }
+    }
+
+    static func overwrite(_ text: String, at reference: NoteFileReference) throws -> NoteFileSnapshot {
+        switch try save(text, replacing: nil, at: reference) {
+        case .saved(let snapshot), .conflict(let snapshot): snapshot
+        }
+    }
+
+    /// Where a reference points right now. Used to notice that two panes use the same file.
+    static func filePath(for reference: NoteFileReference) throws -> String {
+        try resolve(reference) { $0.standardizedFileURL.path }.value
     }
 
     static func vaultNotes(folderBookmarkData: Data) throws -> [VaultNote] {
         try withResolvedBookmark(folderBookmarkData) { rootURL in
             try listVaultNotes(at: rootURL)
-        }
+        }.value
     }
 
     static func createVaultNote(
@@ -162,7 +167,7 @@ enum NoteFileService {
 
             let values = try? targetURL.resourceValues(forKeys: [.contentModificationDateKey])
             return VaultNote(relativePath: fileName, modificationDate: values?.contentModificationDate)
-        }
+        }.value
     }
 
     static func listVaultNotes(at rootURL: URL) throws -> [VaultNote] {
@@ -179,6 +184,7 @@ enum NoteFileService {
             throw NoteFileError.unavailable
         }
 
+        let rootPrefix = rootURL.path.hasSuffix("/") ? rootURL.path : rootURL.path + "/"
         var notes: [VaultNote] = []
         for case let fileURL as URL in enumerator {
             let values = try? fileURL.resourceValues(forKeys: Set(keys))
@@ -188,7 +194,10 @@ enum NoteFileService {
                 continue
             }
 
-            let relativePath = try relativePath(for: fileURL, inside: rootURL)
+            let filePath = fileURL.path
+            let relativePath = filePath.hasPrefix(rootPrefix)
+                ? String(filePath.dropFirst(rootPrefix.count))
+                : try relativePath(for: fileURL, inside: rootURL)
             notes.append(
                 VaultNote(
                     relativePath: relativePath,
@@ -263,22 +272,38 @@ enum NoteFileService {
         )
     }
 
-    private static func coordinatedWrite(_ text: String, to url: URL) throws -> NoteFileSnapshot {
+    private static func coordinatedWrite(
+        _ text: String,
+        replacing expectedHash: String?,
+        to url: URL
+    ) throws -> NoteFileSaveOutcome {
         let data = Data(text.utf8)
         var coordinationError: NSError?
-        var writeResult: Result<NoteFileSnapshot, Error>?
+        var writeResult: Result<NoteFileSaveOutcome, Error>?
         NSFileCoordinator(filePresenter: nil).coordinate(
             writingItemAt: url,
             options: .forReplacing,
             error: &coordinationError
         ) { coordinatedURL in
             writeResult = Result {
+                let newHash = contentHash(for: data)
+                if let expectedHash {
+                    let onDisk = try uncoordinatedSnapshot(at: coordinatedURL)
+                    if onDisk.contentHash == newHash { return .saved(onDisk) }
+                    if onDisk.contentHash != expectedHash { return .conflict(onDisk) }
+                }
                 do {
                     try data.write(to: coordinatedURL, options: .atomic)
                 } catch {
                     throw NoteFileError.writeFailed
                 }
-                return try uncoordinatedSnapshot(at: coordinatedURL)
+                let values = try? coordinatedURL.resourceValues(forKeys: [.contentModificationDateKey, .nameKey])
+                return .saved(NoteFileSnapshot(
+                    text: text,
+                    contentHash: newHash,
+                    modificationDate: values?.contentModificationDate,
+                    displayName: values?.name ?? coordinatedURL.lastPathComponent
+                ))
             }
         }
 
@@ -291,10 +316,34 @@ enum NoteFileService {
         return try writeResult.get()
     }
 
-    private static func withResolvedURL<T>(
+    private static func withResolvedURL(
         for reference: NoteFileReference,
+        perform body: (URL) throws -> NoteFileSnapshot
+    ) throws -> NoteFileSnapshot {
+        var (snapshot, renewedBookmark) = try resolve(reference, perform: body)
+        snapshot.renewedBookmarkData = renewedBookmark
+        return snapshot
+    }
+
+    private static func withResolvedURL(
+        for reference: NoteFileReference,
+        perform body: (URL) throws -> NoteFileSaveOutcome
+    ) throws -> NoteFileSaveOutcome {
+        let (outcome, renewedBookmark) = try resolve(reference, perform: body)
+        switch outcome {
+        case .saved(var snapshot):
+            snapshot.renewedBookmarkData = renewedBookmark
+            return .saved(snapshot)
+        case .conflict(var snapshot):
+            snapshot.renewedBookmarkData = renewedBookmark
+            return .conflict(snapshot)
+        }
+    }
+
+    private static func resolve<T>(
+        _ reference: NoteFileReference,
         perform body: (URL) throws -> T
-    ) throws -> T {
+    ) throws -> (value: T, renewedBookmark: Data?) {
         switch reference {
         case .bookmarkedFile(let bookmarkData):
             return try withResolvedBookmark(bookmarkData, perform: body)
@@ -304,14 +353,14 @@ enum NoteFileService {
                 return try body(noteURL)
             }
         case .directURL(let url):
-            return try body(url)
+            return (try body(url), nil)
         }
     }
 
     private static func withResolvedBookmark<T>(
         _ bookmarkData: Data,
         perform body: (URL) throws -> T
-    ) throws -> T {
+    ) throws -> (value: T, renewedBookmark: Data?) {
         guard !bookmarkData.isEmpty else {
             throw NoteFileError.missingBookmark
         }
@@ -329,11 +378,12 @@ enum NoteFileService {
             throw NoteFileError.unavailable
         }
 
-        guard !isStale else {
-            throw NoteFileError.staleBookmark
+        return try withSecurityScope(for: url) { scopedURL in
+            let value = try body(scopedURL)
+            // An out-of-date bookmark still works. Renew it while access is open.
+            let renewed = isStale ? try? scopedURL.bookmarkData() : nil
+            return (value, renewed)
         }
-
-        return try withSecurityScope(for: url, perform: body)
     }
 
     private static func withSecurityScope<T>(
@@ -404,55 +454,45 @@ enum NoteFileService {
     }
 }
 
+/// Reads and writes one note file off the main thread, in order, and remembers which version
+/// of the file DualPane last saw.
 actor NoteFileSession {
-    private var referenceIdentity: String?
+    private var reference: NoteFileReference
     private var knownContentHash: String?
 
-    func open(_ reference: NoteFileReference) throws -> NoteFileSnapshot {
+    init(reference: NoteFileReference) {
+        self.reference = reference
+    }
+
+    func open() throws -> NoteFileSnapshot {
         let snapshot = try NoteFileService.snapshot(for: reference)
-        referenceIdentity = reference.identity
-        knownContentHash = snapshot.contentHash
+        accept(snapshot)
         return snapshot
     }
 
-    func save(_ text: String, to reference: NoteFileReference) throws -> NoteFileSaveOutcome {
-        prepare(for: reference)
-        let diskSnapshot = try NoteFileService.snapshot(for: reference)
-        if let knownContentHash, diskSnapshot.contentHash != knownContentHash {
-            return .conflict(diskSnapshot)
-        }
-
-        let savedSnapshot = try NoteFileService.overwrite(text, at: reference)
-        knownContentHash = savedSnapshot.contentHash
-        return .saved(savedSnapshot)
+    func save(_ text: String) throws -> NoteFileSaveOutcome {
+        let outcome = try NoteFileService.save(text, replacing: knownContentHash, at: reference)
+        if case .saved(let snapshot) = outcome { accept(snapshot) }
+        return outcome
     }
 
-    func externalChange(for reference: NoteFileReference) throws -> NoteFileSnapshot? {
-        prepare(for: reference)
-        let diskSnapshot = try NoteFileService.snapshot(for: reference)
-        guard let knownContentHash else {
-            self.knownContentHash = diskSnapshot.contentHash
-            return nil
-        }
-        return diskSnapshot.contentHash == knownContentHash ? nil : diskSnapshot
-    }
-
-    func accept(_ snapshot: NoteFileSnapshot, for reference: NoteFileReference) {
-        referenceIdentity = reference.identity
-        knownContentHash = snapshot.contentHash
-    }
-
-    func overwrite(_ text: String, at reference: NoteFileReference) throws -> NoteFileSnapshot {
+    func overwrite(_ text: String) throws -> NoteFileSnapshot {
         let snapshot = try NoteFileService.overwrite(text, at: reference)
-        referenceIdentity = reference.identity
-        knownContentHash = snapshot.contentHash
+        accept(snapshot)
         return snapshot
     }
 
-    private func prepare(for reference: NoteFileReference) {
-        if referenceIdentity != reference.identity {
-            referenceIdentity = reference.identity
-            knownContentHash = nil
-        }
+    /// The file's content if another app changed it, or nil if it's as DualPane left it.
+    func externalChange() throws -> NoteFileSnapshot? {
+        let onDisk = try NoteFileService.snapshot(for: reference)
+        return onDisk.contentHash == knownContentHash ? nil : onDisk
+    }
+
+    func accept(_ snapshot: NoteFileSnapshot) {
+        knownContentHash = snapshot.contentHash
+    }
+
+    func use(_ reference: NoteFileReference) {
+        self.reference = reference
     }
 }

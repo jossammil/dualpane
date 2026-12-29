@@ -6,6 +6,7 @@ import WebKit
 struct SettingsView: View {
     @Environment(\.modelContext) private var modelContext
     @EnvironmentObject private var vaultStore: NoteVaultStore
+    @EnvironmentObject private var paneRuntimes: PaneRuntimeStore
 
     @State private var backupDocument: BackupDocument?
     @State private var showsBackupExporter = false
@@ -101,6 +102,7 @@ struct SettingsView: View {
 
     private func beginBackup() {
         do {
+            paneRuntimes.keepUnsavedNotes()
             try modelContext.save()
             let workspaces = try modelContext.fetch(FetchDescriptor<Workspace>(sortBy: [SortDescriptor(\.createdAt)]))
             backupDocument = BackupDocument(data: try WorkspaceBackup(workspaces: workspaces).encoded())

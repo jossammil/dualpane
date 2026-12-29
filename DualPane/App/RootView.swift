@@ -6,14 +6,14 @@ struct RootView: View {
     @Environment(\.scenePhase) private var scenePhase
     @Environment(AppSettings.self) private var settings
     @Environment(Updater.self) private var updater
+    @EnvironmentObject private var paneRuntimes: PaneRuntimeStore
     @Query(sort: \Workspace.lastOpenedAt, order: .reverse) private var workspaces: [Workspace]
 
     @State private var selectedWorkspaceID: UUID?
     @State private var showsWorkspaceList = false
     @State private var showsSettings = false
-    @State private var pendingIncomingNote: PendingIncomingNote?
+    @State private var pendingIncomingNote: PickedNoteFile?
     @State private var incomingNoteErrorMessage: String?
-    @StateObject private var paneRuntimes = PaneRuntimeStore()
 
     private var selectedWorkspace: Workspace? {
         if let selectedWorkspaceID,
@@ -83,7 +83,7 @@ struct RootView: View {
             if newPhase == .active {
                 if settings.checksForUpdates { updater.check(channel: settings.updateChannel) }
             } else {
-                try? modelContext.save()
+                saveEverything()
             }
         }
         .onOpenURL(perform: prepareIncomingNote)
@@ -111,6 +111,23 @@ struct RootView: View {
         selectedWorkspaceID = workspace.id
     }
 
+    /// Keeps unsaved typing right away, then asks iOS for time to finish writing linked files.
+    private func saveEverything() {
+        paneRuntimes.keepUnsavedNotes()
+        try? modelContext.save()
+        var backgroundTask = UIBackgroundTaskIdentifier.invalid
+        func endBackgroundTask() {
+            UIApplication.shared.endBackgroundTask(backgroundTask)
+            backgroundTask = .invalid
+        }
+        backgroundTask = UIApplication.shared.beginBackgroundTask(expirationHandler: endBackgroundTask)
+        Task {
+            await paneRuntimes.flushNotes()
+            try? modelContext.save()
+            endBackgroundTask()
+        }
+    }
+
     private func prepareIncomingNote(_ url: URL) {
         guard url.isFileURL else {
             incomingNoteErrorMessage = "DualPane can open Markdown and plain-text files from Files or another app."
@@ -119,16 +136,7 @@ struct RootView: View {
 
         Task { @MainActor in
             do {
-                let incomingNote = try await Task.detached(priority: .userInitiated) {
-                    let bookmarkData = try NoteFileService.bookmark(for: url)
-                    let snapshot = try NoteFileService.snapshot(
-                        for: .bookmarkedFile(bookmarkData)
-                    )
-                    return PendingIncomingNote(
-                        bookmarkData: bookmarkData,
-                        snapshot: snapshot
-                    )
-                }.value
+                let incomingNote = try await PickedNoteFile.read(from: url)
                 ensureWorkspaceExists()
                 pendingIncomingNote = incomingNote
             } catch {
@@ -145,17 +153,11 @@ struct RootView: View {
             return
         }
 
-        workspace[keyPath: panePath].attachLinkedNote(
-            bookmarkData: pendingIncomingNote.bookmarkData,
-            snapshot: pendingIncomingNote.snapshot
-        )
-        workspace.lastOpenedAt = .now
-        try? modelContext.save()
         self.pendingIncomingNote = nil
+        Task {
+            await paneRuntimes.openNoteFile(pendingIncomingNote, in: workspace[keyPath: panePath])
+            workspace.lastOpenedAt = .now
+            try? modelContext.save()
+        }
     }
-}
-
-private struct PendingIncomingNote: Sendable {
-    let bookmarkData: Data
-    let snapshot: NoteFileSnapshot
 }

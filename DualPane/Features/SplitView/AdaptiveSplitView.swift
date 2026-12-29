@@ -1,110 +1,181 @@
 import SwiftUI
 
+/// Shows both panes side by side in landscape and stacked in portrait.
+///
+/// The same two pane views stay alive through rotating, swapping, maximizing and resizing; only
+/// their frames change. That keeps scroll positions, web pages and typing in place.
 struct AdaptiveSplitView<PaneContent: View>: View {
     @Bindable var workspace: Workspace
-    @Binding var maximizedPaneID: UUID?
+    let isLandscape: Bool
+    let maximizedPaneID: UUID?
     @ViewBuilder let paneContent: (PaneState, String) -> PaneContent
 
-    @State private var dragStartFraction: Double?
-    private let dividerThickness: CGFloat = 1
-
     var body: some View {
-        GeometryReader { proxy in
-            let isLandscape = proxy.size.width > proxy.size.height
-
-            if let maximizedPaneID {
-                if workspace.paneA.id == maximizedPaneID {
-                    paneContent(workspace.paneA, "Pane A")
-                } else {
-                    paneContent(workspace.paneB, "Pane B")
-                }
-            } else {
-                split(size: proxy.size, isLandscape: isLandscape)
+        SplitContainer(
+            isLandscape: isLandscape,
+            fraction: workspace.splitFraction,
+            isMaximized: maximizedPaneID != nil,
+            setFraction: { newFraction in
+                workspace.splitFraction = newFraction
+                workspace.updatedAt = .now
+            }
+        ) {
+            ForEach([workspace.paneA, workspace.paneB]) { pane in
+                let isPaneA = pane.id == workspace.paneA.id
+                let isHidden = maximizedPaneID != nil && maximizedPaneID != pane.id
+                paneContent(pane, isPaneA ? "Pane A" : "Pane B")
+                    .opacity(isHidden ? 0 : 1)
+                    .allowsHitTesting(!isHidden)
+                    .accessibilityHidden(isHidden)
+                    .layoutValue(key: SplitPaneLayout.IsMaximized.self, value: maximizedPaneID == pane.id)
             }
         }
         .background(Color(uiColor: .systemBackground))
     }
+}
 
-    private func split(size: CGSize, isLandscape: Bool) -> some View {
-        let available = max(0, (isLandscape ? size.width : size.height) - dividerThickness)
-        let fraction = SplitFraction.clamped(workspace.splitFraction, availableLength: available)
-        // Changing the layout must preserve each pane's identity and live draft.
-        let layout = isLandscape
-            ? AnyLayout(HStackLayout(spacing: 0))
-            : AnyLayout(VStackLayout(spacing: 0))
+/// Holds the divider position while it's dragged. The panes are passed in ready-made, so a drag
+/// only moves them and doesn't rebuild their content, and nothing is saved until it ends.
+private struct SplitContainer<Panes: View>: View {
+    let isLandscape: Bool
+    let fraction: Double
+    let isMaximized: Bool
+    let setFraction: (Double) -> Void
+    let panes: Panes
 
-        return layout {
-            paneContent(workspace.paneA, "Pane A")
-                .frame(
-                    width: isLandscape ? available * fraction : nil,
-                    height: isLandscape ? nil : available * fraction
-                )
+    @State private var dragFraction: Double?
 
-            DividerHandle(
-                axis: isLandscape ? .horizontal : .vertical,
-                onDrag: {
-                    resize(with: isLandscape ? $0.width : $0.height, availableLength: available)
-                },
-                onEnd: { dragStartFraction = nil }
-            )
-            .frame(
-                width: isLandscape ? dividerThickness : nil,
-                height: isLandscape ? nil : dividerThickness
-            )
+    init(
+        isLandscape: Bool,
+        fraction: Double,
+        isMaximized: Bool,
+        setFraction: @escaping (Double) -> Void,
+        @ViewBuilder panes: () -> Panes
+    ) {
+        self.isLandscape = isLandscape
+        self.fraction = fraction
+        self.isMaximized = isMaximized
+        self.setFraction = setFraction
+        self.panes = panes()
+    }
 
-            paneContent(workspace.paneB, "Pane B")
-                .frame(
-                    width: isLandscape ? available * (1 - fraction) : nil,
-                    height: isLandscape ? nil : available * (1 - fraction)
-                )
+    var body: some View {
+        GeometryReader { proxy in
+            let length = max(0, (isLandscape ? proxy.size.width : proxy.size.height) - SplitPaneLayout.dividerThickness)
+            let shownFraction = SplitFraction.clamped(dragFraction ?? fraction, availableLength: length)
+
+            SplitPaneLayout(isLandscape: isLandscape, fraction: shownFraction) {
+                panes
+
+                if !isMaximized {
+                    DividerHandle(
+                        isLandscape: isLandscape,
+                        isDragging: dragFraction != nil,
+                        fraction: shownFraction,
+                        drag: { location in
+                            guard length > 0 else { return }
+                            let position = isLandscape ? location.x : location.y
+                            dragFraction = SplitFraction.clamped(position / length, availableLength: length)
+                        },
+                        endDrag: {
+                            if let dragFraction { setFraction(dragFraction) }
+                            dragFraction = nil
+                        },
+                        set: { setFraction(SplitFraction.clamped($0, availableLength: length)) }
+                    )
+                    .layoutValue(key: SplitPaneLayout.IsDivider.self, value: true)
+                    .zIndex(1)
+                }
+            }
+            .coordinateSpace(.named(DividerHandle.coordinateSpace))
+        }
+    }
+}
+
+/// Places the first pane, the divider and the second pane along the longer side.
+struct SplitPaneLayout: Layout {
+    struct IsDivider: LayoutValueKey { static let defaultValue = false }
+    struct IsMaximized: LayoutValueKey { static let defaultValue = false }
+
+    static let dividerThickness: CGFloat = 1
+
+    var isLandscape: Bool
+    var fraction: Double
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        proposal.replacingUnspecifiedDimensions()
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        let frames = Self.frames(in: bounds, isLandscape: isLandscape, fraction: fraction)
+        var paneFrames = [frames.first, frames.second].makeIterator()
+        for subview in subviews {
+            let frame: CGRect
+            if subview[IsDivider.self] {
+                frame = frames.divider
+            } else {
+                // The hidden pane keeps its usual size, so restoring the split is instant.
+                let splitFrame = paneFrames.next() ?? bounds
+                frame = subview[IsMaximized.self] ? bounds : splitFrame
+            }
+            subview.place(at: frame.origin, proposal: ProposedViewSize(frame.size))
         }
     }
 
-    private func resize(with translation: CGFloat, availableLength: CGFloat) {
-        guard availableLength > 0 else { return }
-        if dragStartFraction == nil {
-            dragStartFraction = workspace.splitFraction
-        }
-        let proposed = (dragStartFraction ?? 0.5) + Double(translation / availableLength)
-        workspace.splitFraction = SplitFraction.clamped(proposed, availableLength: availableLength)
-        workspace.updatedAt = .now
+    static func frames(
+        in bounds: CGRect,
+        isLandscape: Bool,
+        fraction: Double
+    ) -> (first: CGRect, divider: CGRect, second: CGRect) {
+        let edge: CGRectEdge = isLandscape ? .minXEdge : .minYEdge
+        let available = max(0, (isLandscape ? bounds.width : bounds.height) - dividerThickness)
+        let (first, rest) = bounds.divided(atDistance: available * fraction, from: edge)
+        let (divider, second) = rest.divided(atDistance: dividerThickness, from: edge)
+        return (first, divider, second)
     }
 }
 
 private struct DividerHandle: View {
-    enum Axis {
-        case vertical
-        case horizontal
-    }
+    static let coordinateSpace = "split"
 
-    let axis: Axis
-    let onDrag: (CGSize) -> Void
-    let onEnd: () -> Void
+    let isLandscape: Bool
+    let isDragging: Bool
+    let fraction: Double
+    let drag: (CGPoint) -> Void
+    let endDrag: () -> Void
+    let set: (Double) -> Void
+
+    @GestureState private var isPressed = false
 
     var body: some View {
         Rectangle()
-            .fill(Color(uiColor: .separator))
-            .frame(
-                width: axis == .vertical ? nil : 1,
-                height: axis == .vertical ? 1 : nil
-            )
+            .fill(isDragging ? Color.accentColor : Color(uiColor: .separator))
             .overlay {
                 Color.clear
-                    .frame(
-                        width: axis == .vertical ? nil : 24,
-                        height: axis == .vertical ? 24 : nil
-                    )
+                    .frame(width: isLandscape ? 24 : nil, height: isLandscape ? nil : 24)
                     .contentShape(Rectangle())
+                    .onTapGesture(count: 2) { set(0.5) }
                     .gesture(
-                        DragGesture(minimumDistance: 0)
-                            .onChanged { onDrag($0.translation) }
-                            .onEnded { _ in onEnd() }
+                        // Measured against the whole split: the handle itself moves under the finger.
+                        DragGesture(minimumDistance: 2, coordinateSpace: .named(Self.coordinateSpace))
+                            .updating($isPressed) { _, state, _ in state = true }
+                            .onChanged { drag($0.location) }
                     )
             }
-        .zIndex(1)
-        .accessibilityElement()
-        .accessibilityLabel("Pane divider")
-        .accessibilityHint("Drag to resize both panes")
-        .accessibilityAddTraits(.allowsDirectInteraction)
+            .onChange(of: isPressed) { _, isPressed in
+                // Also runs when iOS cancels the drag, for example for a system gesture.
+                if !isPressed { endDrag() }
+            }
+            .accessibilityElement()
+            .accessibilityLabel("Pane divider")
+            .accessibilityValue("\(Int((fraction * 100).rounded())) percent")
+            .accessibilityHint("Swipe up or down to resize the panes")
+            .accessibilityAdjustableAction { direction in
+                switch direction {
+                case .increment: set(fraction + 0.05)
+                case .decrement: set(fraction - 0.05)
+                @unknown default: break
+                }
+            }
     }
 }

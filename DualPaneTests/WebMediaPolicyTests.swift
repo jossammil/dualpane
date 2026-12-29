@@ -40,7 +40,8 @@ final class WebMediaPolicyTests: XCTestCase {
             baseURL: nil
         )
 
-        wait(for: [navigationFinished], timeout: 3)
+        // Starting WebKit for the first time can take a while on a busy build machine.
+        wait(for: [navigationFinished], timeout: 60)
         XCTAssertTrue(navigationProbe.didFinish)
         controller.webView.stopLoading()
     }

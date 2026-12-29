@@ -45,6 +45,21 @@ final class WorkspaceStateTests: XCTestCase {
         XCTAssertEqual(pane.pdfLastKnownFilename, "File.pdf")
     }
 
+    func testOpeningAPDFKeepsTheWebPagesTitle() {
+        let pane = PaneState(contentType: .web, displayTitle: "Example", webURLString: "https://example.com")
+        pane.showPDF(bookmarkData: nil, storedFileName: "Paper.pdf", name: "Paper.pdf")
+        pane.pdfLastPageIndex = 4
+        XCTAssertEqual(pane.headerTitle, "Paper.pdf")
+
+        pane.contentType = .web
+        XCTAssertEqual(pane.headerTitle, "Example")
+
+        pane.showPDF(bookmarkData: nil, storedFileName: "Paper.pdf", name: "Paper.pdf")
+        XCTAssertEqual(pane.pdfLastPageIndex, 4, "The same PDF reopens at its page")
+        pane.showPDF(bookmarkData: nil, storedFileName: "Other.pdf", name: "Other.pdf")
+        XCTAssertNil(pane.pdfLastPageIndex)
+    }
+
     func testWorkspacePersistsInMemoryContainer() throws {
         let schema = Schema([Workspace.self, PaneState.self])
         let configuration = ModelConfiguration(isStoredInMemoryOnly: true)

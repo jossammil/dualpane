@@ -5,6 +5,7 @@ struct WorkspaceListView: View {
     @Environment(\.dismiss) private var dismiss
     @Environment(\.modelContext) private var modelContext
     @Environment(Updater.self) private var updater
+    @EnvironmentObject private var paneRuntimes: PaneRuntimeStore
     @Query(sort: \Workspace.updatedAt, order: .reverse) private var workspaces: [Workspace]
 
     @Binding var selectedWorkspaceID: UUID?
@@ -109,6 +110,7 @@ struct WorkspaceListView: View {
     }
 
     private func duplicate(_ workspace: Workspace) {
+        paneRuntimes.keepUnsavedNotes()
         let copy = workspace.duplicate()
         modelContext.insert(copy)
         try? modelContext.save()
@@ -117,6 +119,8 @@ struct WorkspaceListView: View {
     private func delete(_ workspace: Workspace) {
         let deletingSelected = workspace.id == selectedWorkspaceID
         let replacement = workspaces.first(where: { $0.id != workspace.id })
+        paneRuntimes.forget(workspace.paneA)
+        paneRuntimes.forget(workspace.paneB)
         modelContext.delete(workspace)
 
         if deletingSelected {

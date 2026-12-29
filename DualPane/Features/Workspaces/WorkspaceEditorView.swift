@@ -3,38 +3,50 @@ import SwiftUI
 
 struct WorkspaceEditorView: View {
     @Environment(\.modelContext) private var modelContext
+    @Environment(Updater.self) private var updater
     @Bindable var workspace: Workspace
-    let paneRuntimes: PaneRuntimeStore
     let showWorkspaces: () -> Void
     let showSettings: () -> Void
 
-    @Environment(Updater.self) private var updater
-    @State private var maximizedPaneID: UUID?
+    @State private var session: WorkspaceSession
     @State private var showsRenamePrompt = false
     @State private var renameDraft = ""
     @State private var usesCompactChrome = false
 
+    init(
+        workspace: Workspace,
+        paneRuntimes: PaneRuntimeStore,
+        showWorkspaces: @escaping () -> Void,
+        showSettings: @escaping () -> Void
+    ) {
+        self.workspace = workspace
+        self.showWorkspaces = showWorkspaces
+        self.showSettings = showSettings
+        _session = State(initialValue: WorkspaceSession(workspace: workspace, runtimes: paneRuntimes))
+    }
+
     var body: some View {
         GeometryReader { proxy in
-            let isLandscape = proxy.size.width > proxy.size.height
+            let isLandscape = Self.isLandscape(proxy)
             let usesOverlayChrome = workspace.usesEdgeToEdge || (usesCompactChrome && isLandscape)
             let safeAreaInsets = proxy.safeAreaInsets
 
             NavigationStack {
                 ZStack(alignment: .top) {
-                    AdaptiveSplitView(workspace: workspace, maximizedPaneID: $maximizedPaneID) { pane, label in
+                    AdaptiveSplitView(
+                        workspace: workspace,
+                        isLandscape: isLandscape,
+                        maximizedPaneID: session.maximizedPaneID
+                    ) { pane, label in
                         PaneContainerView(
                             pane: pane,
                             paneLabel: label,
-                            isMaximized: maximizedPaneID == pane.id,
                             usesOverlayHeader: usesOverlayChrome,
                             overlayInsets: paneHeaderInsets(
                                 for: pane,
                                 isLandscape: isLandscape,
                                 safeAreaInsets: safeAreaInsets
-                            ),
-                            paneRuntimes: paneRuntimes,
-                            toggleMaximize: { toggleMaximize(pane.id) }
+                            )
                         )
                     }
 
@@ -43,6 +55,15 @@ struct WorkspaceEditorView: View {
                             .zIndex(10)
                     }
                 }
+                .overlay(alignment: .bottom) {
+                    if let notice = session.notice {
+                        NoticeView(notice: notice) {
+                            if session.notice?.id == notice.id { session.notice = nil }
+                        }
+                        .transition(.move(edge: .bottom).combined(with: .opacity))
+                    }
+                }
+                .animation(.easeOut(duration: 0.2), value: session.notice?.id)
                 .ignoresSafeArea(
                     .container,
                     edges: workspace.usesEdgeToEdge ? .all : []
@@ -58,6 +79,8 @@ struct WorkspaceEditorView: View {
                 }
             }
         }
+        .environment(session)
+        .capturePrompts(for: session)
         .onAppear {
             workspace.markOpened()
             try? modelContext.save()
@@ -82,9 +105,9 @@ struct WorkspaceEditorView: View {
         }
 
         ToolbarItemGroup(placement: .topBarTrailing) {
-            if maximizedPaneID != nil {
+            if session.maximizedPaneID != nil {
                 Button {
-                    maximizedPaneID = nil
+                    session.maximizedPaneID = nil
                 } label: {
                     Label("Restore split", systemImage: "rectangle.split.2x1")
                 }
@@ -113,9 +136,9 @@ struct WorkspaceEditorView: View {
 
             Spacer(minLength: 4)
 
-            if maximizedPaneID != nil {
+            if session.maximizedPaneID != nil {
                 Button {
-                    maximizedPaneID = nil
+                    session.maximizedPaneID = nil
                 } label: {
                     Image(systemName: "rectangle.split.2x1")
                         .frame(width: 28, height: 28)
@@ -160,7 +183,10 @@ struct WorkspaceEditorView: View {
         Button(action: beginRename) {
             Label("Rename Workspace", systemImage: "pencil")
         }
-        Button(action: swapPanes) {
+        Button {
+            session.swapPanes()
+            try? modelContext.save()
+        } label: {
             Label("Swap Panes", systemImage: isLandscape ? "arrow.left.arrow.right" : "arrow.up.arrow.down")
         }
         Button {
@@ -215,9 +241,9 @@ struct WorkspaceEditorView: View {
             return EdgeInsets(top: 28, leading: 0, bottom: 0, trailing: 0)
         }
 
-        let paneTouchesTop = maximizedPaneID != nil || isLandscape || pane.id == workspace.paneA.id
-        let paneTouchesLeading = maximizedPaneID != nil || !isLandscape || pane.id == workspace.paneA.id
-        let paneTouchesTrailing = maximizedPaneID != nil || !isLandscape || pane.id == workspace.paneB.id
+        let paneTouchesTop = session.maximizedPaneID != nil || isLandscape || pane.id == workspace.paneA.id
+        let paneTouchesLeading = session.maximizedPaneID != nil || !isLandscape || pane.id == workspace.paneA.id
+        let paneTouchesTrailing = session.maximizedPaneID != nil || !isLandscape || pane.id == workspace.paneB.id
 
         return EdgeInsets(
             top: paneTouchesTop ? safeAreaInsets.top + 28 : 0,
@@ -240,16 +266,10 @@ struct WorkspaceEditorView: View {
         try? modelContext.save()
     }
 
-    private func toggleMaximize(_ paneID: UUID) {
-        maximizedPaneID = maximizedPaneID == paneID ? nil : paneID
-    }
-
-    private func swapPanes() {
-        let originalPaneA = workspace.paneA
-        workspace.paneA = workspace.paneB
-        workspace.paneB = originalPaneA
-        workspace.updatedAt = .now
-        try? modelContext.save()
+    /// Compares the whole window, because the keyboard can leave less height than width.
+    private static func isLandscape(_ proxy: GeometryProxy) -> Bool {
+        let insets = proxy.safeAreaInsets
+        return proxy.size.width + insets.leading + insets.trailing > proxy.size.height + insets.top + insets.bottom
     }
 }
 

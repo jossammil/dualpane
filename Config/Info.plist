@@ -54,11 +54,24 @@
 	<true/>
 	<key>LSSupportsOpeningDocumentsInPlace</key>
 	<true/>
+	<key>NSAppTransportSecurity</key>
+	<dict>
+		<key>NSAllowsArbitraryLoadsInWebContent</key>
+		<true/>
+	</dict>
+	<key>NSCameraUsageDescription</key>
+	<string>Websites you open in DualPane can use the camera if you allow it.</string>
+	<key>NSMicrophoneUsageDescription</key>
+	<string>Websites you open in DualPane can use the microphone if you allow it.</string>
+	<key>NSPhotoLibraryAddUsageDescription</key>
+	<string>DualPane saves pictures from websites to your photo library when you ask it to.</string>
 	<key>UIApplicationSceneManifest</key>
 	<dict>
 		<key>UIApplicationSupportsMultipleScenes</key>
 		<false/>
 	</dict>
+	<key>UIFileSharingEnabled</key>
+	<true/>
 	<key>UILaunchScreen</key>
 	<dict/>
 	<key>UIRequiredDeviceCapabilities</key>

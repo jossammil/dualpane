@@ -56,6 +56,7 @@ struct UpdateDetailView: View {
     @Environment(\.modelContext) private var modelContext
     @Environment(\.openURL) private var openURL
     @Environment(Updater.self) private var updater
+    @EnvironmentObject private var paneRuntimes: PaneRuntimeStore
     @State private var copiedLink = false
 
     var body: some View {
@@ -85,8 +86,12 @@ struct UpdateDetailView: View {
             ForEach(installers) { installer in
                 Section {
                     Button {
-                        try? modelContext.save()
-                        updater.install(info, with: installer)
+                        // Installing closes DualPane, so finish saving first.
+                        Task {
+                            await paneRuntimes.flushNotes()
+                            try? modelContext.save()
+                            updater.install(info, with: installer)
+                        }
                     } label: {
                         Label(
                             installer == .liveContainer ? "Copy Link and Open LiveContainer" : "Update with \(installer.name)",

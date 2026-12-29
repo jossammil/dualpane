@@ -1,122 +1,118 @@
-import Combine
 import SwiftUI
 import UniformTypeIdentifiers
-import UIKit
 
 struct NotesPaneView: View {
     @Environment(\.openURL) private var openURL
     @Environment(\.scenePhase) private var scenePhase
+    @Environment(WorkspaceSession.self) private var session
     @EnvironmentObject private var vaultStore: NoteVaultStore
     @Bindable var pane: PaneState
+    @Bindable var editor: NoteEditorModel
 
-    @State private var draft = ""
-    @State private var pendingSave: Task<Void, Never>?
-    @State private var fileSession = NoteFileSession()
-    @State private var saveState: NoteSaveState = .idle
-    @State private var isLoadingExternalNote = false
-    @State private var externalAccessError: String?
-    @State private var operationErrorMessage: String?
-    @State private var conflictingSnapshot: NoteFileSnapshot?
+    @State private var isOpeningFile = false
+    @State private var errorMessage: String?
     @State private var showsConflictResolution = false
     @State private var showsClearConfirmation = false
     @State private var showsNoteImporter = false
     @State private var showsVaultImporter = false
     @State private var showsVaultBrowser = false
+    @State private var showsFind = false
     @State private var exportDocument: MarkdownNoteDocument?
-    @State private var exportPurpose: NoteExportPurpose = .manualCopy
     @State private var showsExporter = false
+    @State private var reloadsAfterExport = false
 
     var body: some View {
         VStack(spacing: 0) {
             notesToolbar
-
-            if let externalAccessError, pane.noteStorageKind != .internalNote {
-                externalErrorBanner(externalAccessError)
-            }
-
-            TextEditor(text: $draft)
-                .padding(.horizontal, 4)
-                .scrollContentBackground(.hidden)
-                .background(Color(uiColor: .systemBackground))
-                .disabled(isLoadingExternalNote || externalAccessError != nil)
-                .overlay {
-                    if isLoadingExternalNote {
-                        ProgressView("Opening note…")
-                            .padding()
-                            .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 12))
-                    }
-                }
-                .accessibilityLabel("Notes editor")
+            problemBanner
+            content
         }
-        .task(id: noteSourceIdentity) {
-            await loadCurrentSource()
-        }
-        .onChange(of: draft) { _, _ in scheduleSave() }
+        .task(id: ObjectIdentifier(editor)) { await editor.refresh() }
         .onChange(of: scenePhase) { _, newPhase in
-            if newPhase == .active {
-                Task { await refreshFromDiskIfNeeded() }
-            } else {
-                flush()
-            }
+            if newPhase == .active { Task { await editor.refresh() } }
         }
-        .onDisappear { flush() }
+        .onChange(of: editor.conflict != nil, initial: true) { _, hasConflict in
+            showsConflictResolution = hasConflict
+        }
         .fileImporter(
             isPresented: $showsNoteImporter,
-            allowedContentTypes: [.markdownNote, .plainText]
-        ) { result in
-            handleNoteImport(result)
-        }
-        .fileImporter(
-            isPresented: $showsVaultImporter,
-            allowedContentTypes: [.folder]
-        ) { result in
-            handleVaultSelection(result)
+            allowedContentTypes: [.markdownNote, .plainText],
+            onCompletion: openFile
+        )
+        // Two importers on one view cancel each other out, so this one sits on its own.
+        .background {
+            Color.clear.fileImporter(
+                isPresented: $showsVaultImporter,
+                allowedContentTypes: [.folder],
+                onCompletion: connectVault
+            )
         }
         .fileExporter(
             isPresented: $showsExporter,
             document: exportDocument,
             contentType: .markdownNote,
-            defaultFilename: noteExportBaseName
-        ) { result in
-            handleExportCompletion(result)
-        }
+            defaultFilename: baseName,
+            onCompletion: finishExport
+        )
         .sheet(isPresented: $showsVaultBrowser) {
-            ObsidianVaultBrowserView(vaultStore: vaultStore, openNote: openVaultNote)
+            ObsidianVaultBrowserView(vaultStore: vaultStore) { openVaultNote(at: $0.relativePath) }
         }
         .confirmationDialog(
-            "The File Changed Outside DualPane",
+            "This note changed in another app",
             isPresented: $showsConflictResolution,
             titleVisibility: .visible
         ) {
-            Button("Reload External File") { reloadAfterConflict() }
-            Button("Keep My Version", role: .destructive) { overwriteAfterConflict() }
-            Button("Save My Version as a Copy") { exportConflictCopy() }
-            Button("Cancel", role: .cancel) {}
+            Button("Use the Other Version") { Task { await editor.reloadFromFile() } }
+            Button("Keep My Version", role: .destructive) { Task { await editor.overwriteFile() } }
+            Button("Save Mine as a Copy") { beginExport(reloadingAfterwards: true) }
+            Button("Decide Later", role: .cancel) {}
         } message: {
-            Text("Choose which version to keep. DualPane will not overwrite an external change automatically.")
+            Text("You also have changes here that aren’t in the file yet. Choose which version to keep.")
         }
         .confirmationDialog(
             "Clear this note?",
             isPresented: $showsClearConfirmation,
             titleVisibility: .visible
         ) {
-            Button("Clear Note", role: .destructive) { clearNote() }
+            Button("Clear Note", role: .destructive) { editor.text = "" }
             Button("Cancel", role: .cancel) {}
         } message: {
-            Text(pane.noteStorageKind == .internalNote
-                 ? "This clears the saved note in DualPane."
-                 : "This clears the linked Markdown file and can affect other apps using it.")
+            Text(editor.isLinked
+                 ? "This empties the file itself, also for other apps that use it."
+                 : "This empties the note saved in DualPane.")
         }
-        .alert("Note Error", isPresented: operationErrorBinding) {
+        .alert("Note Error", isPresented: errorBinding) {
             Button("OK", role: .cancel) {}
         } message: {
-            Text(operationErrorMessage ?? "The note operation could not be completed.")
+            Text(errorMessage ?? "")
         }
     }
 
+    // MARK: Content
+
+    @ViewBuilder
+    private var content: some View {
+        TextEditor(text: $editor.text)
+            .findNavigator(isPresented: $showsFind)
+            .padding(.horizontal, 4)
+            .scrollContentBackground(.hidden)
+            .background(Color(uiColor: .systemBackground))
+            .disabled(!editor.isEditable || isOpeningFile)
+            .overlay {
+                if editor.isLoading || isOpeningFile {
+                    ProgressView("Opening note…")
+                        .padding()
+                        .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 12))
+                }
+            }
+            .accessibilityLabel("Notes editor")
+    }
+
+    // MARK: Toolbar
+
     private var notesToolbar: some View {
         HStack(spacing: 6) {
-            Label(sourceDisplayName, systemImage: pane.noteStorageKind.systemImage)
+            Label(sourceName, systemImage: pane.noteStorageKind.systemImage)
                 .font(.caption)
                 .foregroundStyle(.secondary)
                 .lineLimit(1)
@@ -125,92 +121,17 @@ struct NotesPaneView: View {
 
             saveStatus
 
-            Button(role: .destructive) {
-                showsClearConfirmation = true
-            } label: {
-                Image(systemName: "trash")
-                    .frame(minWidth: 28, minHeight: 28)
-            }
-            .disabled(draft.isEmpty)
-            .accessibilityLabel("Clear notes")
-
-            Menu {
-                Section("Files") {
-                    Button {
-                        showsNoteImporter = true
-                    } label: {
-                        Label("Open Markdown or Text…", systemImage: "doc.badge.plus")
-                    }
-
-                    Button {
-                        beginExport(purpose: .manualCopy)
-                    } label: {
-                        Label("Save a Markdown Copy…", systemImage: "square.and.arrow.down")
-                    }
-
-                    ShareLink(item: draft, subject: Text(noteExportBaseName)) {
-                        Label("Share to Apple Notes…", systemImage: "square.and.arrow.up")
-                    }
-                    .disabled(draft.isEmpty)
-                }
-
-                Section("Obsidian") {
-                    if vaultStore.isConnected {
-                        Button {
-                            showsVaultBrowser = true
-                        } label: {
-                            Label("Open from \(vaultStore.vaultName ?? "Vault")…", systemImage: "books.vertical")
-                        }
-
-                        if pane.noteStorageKind == .obsidianVault {
-                            Button(action: openCurrentNoteInObsidian) {
-                                Label("Open in Obsidian", systemImage: "arrow.up.forward.app")
-                            }
-                        }
-
-                        Button {
-                            showsVaultImporter = true
-                        } label: {
-                            Label("Change Vault…", systemImage: "folder.badge.gearshape")
-                        }
-
-                        Button(role: .destructive) {
-                            vaultStore.disconnect()
-                        } label: {
-                            Label("Disconnect Vault", systemImage: "xmark.circle")
-                        }
-                    } else {
-                        Button {
-                            showsVaultImporter = true
-                        } label: {
-                            Label("Connect Obsidian Vault…", systemImage: "folder.badge.plus")
-                        }
-                    }
-                }
-
-                if pane.noteStorageKind != .internalNote {
-                    Section {
-                        Button(action: makeInternalCopy) {
-                            Label("Make Internal Copy", systemImage: "doc.on.doc")
-                        }
-                    }
-                }
-            } label: {
-                Image(systemName: "ellipsis.circle")
-                    .frame(minWidth: 28, minHeight: 28)
-            }
-            .accessibilityLabel("Note actions")
-            .accessibilityIdentifier("Note actions")
+            noteMenu
         }
         .padding(.leading, 10)
         .padding(.trailing, 6)
-        .padding(.vertical, 3)
+        .padding(.vertical, 1)
         .background(Color(uiColor: .tertiarySystemBackground))
     }
 
     @ViewBuilder
     private var saveStatus: some View {
-        switch saveState {
+        switch editor.status {
         case .idle:
             EmptyView()
         case .saving:
@@ -218,7 +139,7 @@ struct NotesPaneView: View {
                 .controlSize(.mini)
                 .accessibilityLabel("Saving note")
         case .saved:
-            if pane.noteStorageKind != .internalNote {
+            if editor.isLinked {
                 Image(systemName: "checkmark.circle")
                     .font(.caption)
                     .foregroundStyle(.secondary)
@@ -230,358 +151,232 @@ struct NotesPaneView: View {
             } label: {
                 Image(systemName: "exclamationmark.triangle.fill")
                     .foregroundStyle(.orange)
-                    .frame(minWidth: 28, minHeight: 28)
+                    .frame(minWidth: 32, minHeight: 32)
             }
-            .accessibilityLabel("Resolve note conflict")
-        case .error:
+            .accessibilityLabel("Choose which version to keep")
+        case .failed:
             Image(systemName: "exclamationmark.circle.fill")
                 .font(.caption)
                 .foregroundStyle(.red)
-                .accessibilityLabel("Note save error")
+                .accessibilityLabel("Note not saved")
         }
     }
 
-    private func externalErrorBanner(_ message: String) -> some View {
-        HStack(spacing: 8) {
-            Image(systemName: "exclamationmark.triangle.fill")
-                .foregroundStyle(.orange)
-            Text(message)
-                .font(.caption2)
-                .lineLimit(2)
-            Spacer(minLength: 4)
-            Button("Use Internal Copy", action: makeInternalCopy)
-                .font(.caption2.weight(.semibold))
+    private var noteMenu: some View {
+        Menu {
+            Section {
+                Button {
+                    showsFind = true
+                } label: {
+                    Label("Find in Note", systemImage: "magnifyingglass")
+                }
+                .disabled(editor.text.isEmpty)
+            }
+
+            Section("Files") {
+                Button {
+                    showsNoteImporter = true
+                } label: {
+                    Label("Open Markdown or Text…", systemImage: "doc.badge.plus")
+                }
+
+                Button {
+                    beginExport(reloadingAfterwards: false)
+                } label: {
+                    Label("Save a Markdown Copy…", systemImage: "square.and.arrow.down")
+                }
+
+                ShareLink(item: editor.text, subject: Text(baseName)) {
+                    Label("Share to Apple Notes…", systemImage: "square.and.arrow.up")
+                }
+                .disabled(editor.text.isEmpty)
+            }
+
+            Section("Obsidian") {
+                if vaultStore.isConnected {
+                    Button {
+                        showsVaultBrowser = true
+                    } label: {
+                        Label("Open from \(vaultStore.vaultName ?? "Vault")…", systemImage: "books.vertical")
+                    }
+                } else {
+                    Button {
+                        showsVaultImporter = true
+                    } label: {
+                        Label("Connect Obsidian Vault…", systemImage: "folder.badge.plus")
+                    }
+                }
+
+                if pane.noteStorageKind == .obsidianVault {
+                    Button(action: openInObsidian) {
+                        Label("Open in Obsidian", systemImage: "arrow.up.forward.app")
+                    }
+                }
+            }
+
+            Section {
+                if editor.isLinked {
+                    Button {
+                        session.runtimes.makeInternalCopy(in: pane)
+                    } label: {
+                        Label("Keep a Copy in DualPane", systemImage: "doc.on.doc")
+                    }
+                }
+                if pane.noteInternalText != nil {
+                    Button {
+                        Task { await session.runtimes.showEarlierNote(in: pane) }
+                    } label: {
+                        Label("Show Earlier DualPane Note", systemImage: "note.text")
+                    }
+                }
+                Button(role: .destructive) {
+                    showsClearConfirmation = true
+                } label: {
+                    Label("Clear Note", systemImage: "trash")
+                }
+                .disabled(editor.text.isEmpty || !editor.isEditable || editor.conflict != nil)
+            }
+        } label: {
+            Image(systemName: "ellipsis")
+                .frame(minWidth: 32, minHeight: 32)
         }
+        .accessibilityLabel("Note actions")
+        .accessibilityIdentifier("Note actions")
+    }
+
+    // MARK: Problems
+
+    @ViewBuilder
+    private var problemBanner: some View {
+        if let accessError = editor.accessError {
+            banner(accessError) {
+                if case .missingFile = editor.key {
+                    if pane.noteStorageKind == .obsidianVault {
+                        Button("Connect Vault…") { showsVaultImporter = true }
+                    } else {
+                        Button("Choose File…") { showsNoteImporter = true }
+                    }
+                } else {
+                    Button("Try Again") { Task { await editor.refresh() } }
+                }
+                Button("Use a Copy") { session.runtimes.makeInternalCopy(in: pane) }
+            }
+        } else if case .failed(let message) = editor.status {
+            banner("Your last changes aren’t in the file yet. \(message)") {
+                Button("Try Again", action: editor.retrySaving)
+            }
+        }
+    }
+
+    private func banner(_ message: String, @ViewBuilder actions: () -> some View) -> some View {
+        VStack(alignment: .leading, spacing: 4) {
+            Label {
+                Text(message)
+                    .fixedSize(horizontal: false, vertical: true)
+            } icon: {
+                Image(systemName: "exclamationmark.triangle.fill")
+                    .foregroundStyle(.orange)
+            }
+            HStack(spacing: 16) { actions() }
+                .fontWeight(.semibold)
+                .frame(minHeight: 28)
+        }
+        .font(.caption)
+        .frame(maxWidth: .infinity, alignment: .leading)
         .padding(.horizontal, 10)
-        .padding(.vertical, 6)
+        .padding(.top, 6)
         .background(Color.orange.opacity(0.12))
     }
 
-    private var operationErrorBinding: Binding<Bool> {
-        Binding(
-            get: { operationErrorMessage != nil },
-            set: { if !$0 { operationErrorMessage = nil } }
-        )
+    private var errorBinding: Binding<Bool> {
+        Binding(get: { errorMessage != nil }, set: { if !$0 { errorMessage = nil } })
     }
 
-    private var sourceDisplayName: String {
+    // MARK: Names
+
+    private var sourceName: String {
         switch pane.noteStorageKind {
-        case .internalNote:
-            "Internal note"
-        case .linkedFile:
-            pane.noteFileDisplayName ?? "Linked file"
-        case .obsidianVault:
-            pane.noteFileRelativePath ?? "Obsidian vault"
+        case .internalNote: "DualPane note"
+        case .linkedFile: pane.noteFileDisplayName ?? "Linked file"
+        case .obsidianVault: pane.noteFileRelativePath ?? "Obsidian vault"
         }
     }
 
-    private var externalReference: NoteFileReference? {
-        switch pane.noteStorageKind {
-        case .internalNote:
-            return nil
-        case .linkedFile:
-            return pane.noteFileBookmarkData.map(NoteFileReference.bookmarkedFile)
-        case .obsidianVault:
-            guard let folderBookmarkData = vaultStore.folderBookmarkData,
-                  let relativePath = pane.noteFileRelativePath else {
-                return nil
-            }
-            return .obsidianVault(
-                folderBookmarkData: folderBookmarkData,
-                relativePath: relativePath
-            )
+    private var baseName: String {
+        let name = pane.noteFileDisplayName ?? pane.noteFileRelativePath ?? "DualPane Note"
+        let baseName = ((name as NSString).lastPathComponent as NSString).deletingPathExtension
+        return baseName.isEmpty ? "DualPane Note" : baseName
+    }
+
+    // MARK: Opening notes
+
+    private func openFile(_ result: Result<URL, Error>) {
+        open {
+            let file = try await PickedNoteFile.read(from: result.get())
+            await session.runtimes.openNoteFile(file, in: pane)
         }
     }
 
-    private var noteSourceIdentity: String {
-        switch pane.noteStorageKind {
-        case .internalNote:
-            return "internal:\(pane.id)"
-        case .linkedFile:
-            let hash = pane.noteFileBookmarkData.map(NoteFileService.contentHash(for:)) ?? "missing"
-            return "file:\(hash)"
-        case .obsidianVault:
-            let vaultHash = vaultStore.folderBookmarkData.map(NoteFileService.contentHash(for:)) ?? "missing"
-            return "vault:\(vaultHash):\(pane.noteFileRelativePath ?? "missing")"
-        }
+    private func openVaultNote(at relativePath: String) {
+        open { try await session.runtimes.openVaultNote(at: relativePath, in: pane) }
     }
 
-    private var noteExportBaseName: String {
-        let original = pane.noteFileDisplayName
-            ?? pane.noteFileRelativePath.map { URL(fileURLWithPath: $0).lastPathComponent }
-            ?? "DualPane Note"
-        let withoutExtension = URL(fileURLWithPath: original).deletingPathExtension().lastPathComponent
-        return withoutExtension.isEmpty ? "DualPane Note" : withoutExtension
-    }
-
-    @MainActor
-    private func loadCurrentSource() async {
-        pendingSave?.cancel()
-        conflictingSnapshot = nil
-        showsConflictResolution = false
-        externalAccessError = nil
-        saveState = .idle
-
-        guard pane.noteStorageKind != .internalNote else {
-            draft = pane.noteText
-            return
-        }
-
-        guard let reference = externalReference else {
-            draft = pane.noteText
-            externalAccessError = pane.noteStorageKind == .obsidianVault
-                ? "Reconnect the Obsidian vault to edit this cached note."
-                : NoteFileError.missingBookmark.localizedDescription
-            saveState = .error
-            return
-        }
-
-        isLoadingExternalNote = true
-        defer { isLoadingExternalNote = false }
-        do {
-            let snapshot = try await fileSession.open(reference)
-            pane.applyNoteSnapshot(snapshot)
-            draft = snapshot.text
-            saveState = .saved
-        } catch {
-            draft = pane.noteText
-            externalAccessError = error.localizedDescription
-            saveState = .error
-        }
-    }
-
-    private func scheduleSave() {
-        guard draft != pane.noteText,
-              conflictingSnapshot == nil,
-              externalAccessError == nil else {
-            return
-        }
-
-        pendingSave?.cancel()
-        let textToSave = draft
-        pendingSave = Task { @MainActor in
+    private func open(_ work: @escaping @MainActor () async throws -> Void) {
+        Task {
+            isOpeningFile = true
+            defer { isOpeningFile = false }
             do {
-                try await Task.sleep(nanoseconds: 400_000_000)
+                try await work()
             } catch {
-                return
+                report(error)
             }
-            guard !Task.isCancelled else { return }
-            await save(textToSave)
         }
     }
 
-    @MainActor
-    private func save(_ text: String) async {
-        guard pane.noteStorageKind != .internalNote else {
-            pane.noteText = text
-            saveState = .idle
-            return
-        }
-        guard let reference = externalReference else { return }
-
-        saveState = .saving
+    private func connectVault(_ result: Result<URL, Error>) {
         do {
-            switch try await fileSession.save(text, to: reference) {
-            case .saved(let snapshot):
-                pane.applyNoteSnapshot(snapshot)
-                saveState = draft == text ? .saved : .saving
-            case .conflict(let diskSnapshot):
-                conflictingSnapshot = diskSnapshot
-                saveState = .conflict
-                showsConflictResolution = true
-            }
+            try vaultStore.connect(to: result.get())
+            // A pane that was only waiting for its vault shows its note again by itself.
+            if pane.noteStorageKind != .obsidianVault { showsVaultBrowser = true }
         } catch {
-            saveState = .error
-            operationErrorMessage = error.localizedDescription
+            report(error)
         }
     }
 
-    private func flush() {
-        pendingSave?.cancel()
-        guard draft != pane.noteText, conflictingSnapshot == nil else { return }
-        if pane.noteStorageKind == .internalNote {
-            pane.noteText = draft
-        } else {
-            let textToSave = draft
-            Task { @MainActor in await save(textToSave) }
-        }
-    }
-
-    @MainActor
-    private func refreshFromDiskIfNeeded() async {
-        guard pane.noteStorageKind != .internalNote,
-              externalAccessError == nil,
-              conflictingSnapshot == nil,
-              let reference = externalReference else {
-            return
-        }
-
-        do {
-            guard let snapshot = try await fileSession.externalChange(for: reference) else { return }
-            if draft == pane.noteText {
-                await fileSession.accept(snapshot, for: reference)
-                pane.applyNoteSnapshot(snapshot)
-                draft = snapshot.text
-                saveState = .saved
-            } else {
-                conflictingSnapshot = snapshot
-                saveState = .conflict
-                showsConflictResolution = true
-            }
-        } catch {
-            externalAccessError = error.localizedDescription
-            saveState = .error
-        }
-    }
-
-    private func handleNoteImport(_ result: Result<URL, Error>) {
-        switch result {
-        case .success(let url):
-            Task { @MainActor in
-                isLoadingExternalNote = true
-                defer { isLoadingExternalNote = false }
-                do {
-                    let bookmarkData = try NoteFileService.bookmark(for: url)
-                    let reference = NoteFileReference.bookmarkedFile(bookmarkData)
-                    let snapshot = try await fileSession.open(reference)
-                    pane.attachLinkedNote(bookmarkData: bookmarkData, snapshot: snapshot)
-                    draft = snapshot.text
-                    externalAccessError = nil
-                    saveState = .saved
-                } catch {
-                    operationErrorMessage = error.localizedDescription
-                }
-            }
-        case .failure(let error):
-            operationErrorMessage = error.localizedDescription
-        }
-    }
-
-    private func handleVaultSelection(_ result: Result<URL, Error>) {
-        switch result {
-        case .success(let url):
-            do {
-                try vaultStore.connect(to: url)
-                Task { @MainActor in
-                    await Task.yield()
-                    showsVaultBrowser = true
-                }
-            } catch {
-                operationErrorMessage = error.localizedDescription
-            }
-        case .failure(let error):
-            operationErrorMessage = error.localizedDescription
-        }
-    }
-
-    private func openVaultNote(_ note: VaultNote) {
-        guard let folderBookmarkData = vaultStore.folderBookmarkData else { return }
-        let reference = NoteFileReference.obsidianVault(
-            folderBookmarkData: folderBookmarkData,
-            relativePath: note.relativePath
-        )
-        Task { @MainActor in
-            isLoadingExternalNote = true
-            defer { isLoadingExternalNote = false }
-            do {
-                let snapshot = try await fileSession.open(reference)
-                pane.attachVaultNote(relativePath: note.relativePath, snapshot: snapshot)
-                draft = snapshot.text
-                externalAccessError = nil
-                saveState = .saved
-            } catch {
-                operationErrorMessage = error.localizedDescription
-            }
-        }
-    }
-
-    private func openCurrentNoteInObsidian() {
-        guard let vaultName = vaultStore.vaultName,
+    private func openInObsidian() {
+        guard let vaultName = pane.noteVaultName ?? vaultStore.vaultName,
               let relativePath = pane.noteFileRelativePath,
-              let url = ObsidianLinkBuilder.openNoteURL(
-                vaultName: vaultName,
-                relativePath: relativePath
-              ) else {
-            operationErrorMessage = "The Obsidian link could not be created."
+              let url = ObsidianLinkBuilder.openNoteURL(vaultName: vaultName, relativePath: relativePath) else {
+            errorMessage = "The Obsidian link could not be created."
             return
         }
-        openURL(url)
-    }
-
-    private func makeInternalCopy() {
-        pendingSave?.cancel()
-        pane.noteText = draft
-        pane.detachNoteAsInternalCopy()
-        externalAccessError = nil
-        conflictingSnapshot = nil
-        saveState = .idle
-    }
-
-    private func clearNote() {
-        if pane.noteStorageKind == .internalNote {
-            draft = ""
-            pane.noteText = ""
-        } else {
-            draft = ""
+        Task {
+            await editor.flush()
+            openURL(url)
         }
     }
 
-    private func reloadAfterConflict() {
-        showsConflictResolution = false
-        Task { await loadCurrentSource() }
-    }
+    // MARK: Copies
 
-    private func overwriteAfterConflict() {
-        showsConflictResolution = false
-        guard let reference = externalReference else { return }
-        let textToSave = draft
-        Task { @MainActor in
-            saveState = .saving
-            do {
-                let snapshot = try await fileSession.overwrite(textToSave, at: reference)
-                pane.applyNoteSnapshot(snapshot)
-                conflictingSnapshot = nil
-                saveState = .saved
-            } catch {
-                saveState = .error
-                operationErrorMessage = error.localizedDescription
-            }
-        }
-    }
-
-    private func exportConflictCopy() {
-        showsConflictResolution = false
-        beginExport(purpose: .conflictCopy)
-    }
-
-    private func beginExport(purpose: NoteExportPurpose) {
-        exportPurpose = purpose
-        exportDocument = MarkdownNoteDocument(text: draft)
+    private func beginExport(reloadingAfterwards: Bool) {
+        reloadsAfterExport = reloadingAfterwards
+        exportDocument = MarkdownNoteDocument(text: editor.text)
         showsExporter = true
     }
 
-    private func handleExportCompletion(_ result: Result<URL, Error>) {
+    private func finishExport(_ result: Result<URL, Error>) {
+        exportDocument = nil
         switch result {
         case .success:
-            if exportPurpose == .conflictCopy {
-                Task { await loadCurrentSource() }
-            }
+            if reloadsAfterExport { Task { await editor.reloadFromFile() } }
         case .failure(let error):
-            operationErrorMessage = error.localizedDescription
+            report(error)
         }
-        exportDocument = nil
+        reloadsAfterExport = false
     }
-}
 
-private enum NoteSaveState {
-    case idle
-    case saving
-    case saved
-    case conflict
-    case error
-}
-
-private enum NoteExportPurpose {
-    case manualCopy
-    case conflictCopy
+    private func report(_ error: Error) {
+        guard (error as? CocoaError)?.code != .userCancelled else { return }
+        errorMessage = error.localizedDescription
+    }
 }
